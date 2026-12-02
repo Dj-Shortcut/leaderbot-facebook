@@ -21,6 +21,10 @@ const endpoint =
 const kind = "fly-messenger-staging-test-v1";
 const testMotion = "Laat de camera langzaam naar rechts bewegen.";
 const maxWindowMs = 60 * 60 * 1000;
+const trialOfferText = "Vraag mijn eenmalige testvideo";
+const trialButton = /^owner-video:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
+const trialRunId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
 const messageId = z.string().trim().min(1).max(512);
 const action = z.string().trim().min(1).max(80);
 const eventSchema = z.object({
@@ -109,6 +113,24 @@ export function normalizeTesterErase(
   };
 }
 
+function ownerMode(subject: WebhookIngressSubject, timestamp: number) {
+  const run = process.env.LEADERBOT_OWNER_VIDEO_RUN ?? "";
+  const verified = process.env.LEADERBOT_OWNER_VIDEO_VERIFIED_PSID;
+  if (process.env.LEADERBOT_OWNER_VIDEO_ENABLED !== "true" || !trialRunId.test(run) ||
+      !matchesTester(subject, verified) || !withinTestWindow(timestamp) ||
+      ![subject.workspaceId, subject.channelConnectionId, subject.bindingEpoch, subject.privacyEpoch]
+        .every(value => Number.isSafeInteger(value) && value > 0)) return undefined;
+  return run;
+}
+
+function ownerAction(event: FacebookWebhookEvent) {
+  if (event.postback || event.message?.is_echo || event.message?.attachments?.length) return;
+  const text = event.message?.text;
+  const button = event.message?.quick_reply?.payload;
+  if (!button && text === trialOfferText) return "offer";
+  if (button && trialButton.test(button) && text === "Start testvideo") return "approve";
+}
+
 function eligibleEvent(
   input: unknown,
   subject: WebhookIngressSubject
@@ -132,6 +154,7 @@ function eligibleEvent(
     !event.message.quick_reply
   )
     return;
+  if (ownerAction(event)) return ownerMode(subject, event.timestamp) ? event : undefined;
   const payload =
     event.message?.quick_reply?.payload ?? event.postback?.payload;
   // Only the balance entry and the two v2 consent buttons may accompany the
@@ -188,9 +211,8 @@ export async function makeStagingTestDelivery(
   if (
     matchesTester(subject, input.sender?.id) &&
     input.recipient?.id === subject.pageId &&
-    input.message?.text === testMotion &&
-    !input.message.is_echo &&
-    !input.message.quick_reply &&
+    (ownerAction(input) || (input.message?.text === testMotion && !input.message?.quick_reply)) &&
+    !input.message?.is_echo &&
     !input.postback
   )
     return { object: "page", entry: [] };
@@ -253,7 +275,16 @@ export async function deliverStagingTestEvent(
     )
       return;
   }
+  const run = ownerMode(subject, event.timestamp);
+  const phase = ownerAction(event) ?? (event.message?.attachments?.length ? "photo" : event.message?.text === testMotion ? "motion" : undefined);
+  const trial = run && phase ? {
+    run, phase,
+    scope: createHmac("sha256", secret).update("owner-video:" + run + ":" + pilotPhotoKey(subject)).digest("hex"),
+    from: Date.parse(process.env.LEADERBOT_STAGING_TEST_FROM ?? ""),
+    until: Date.parse(process.env.LEADERBOT_STAGING_TEST_UNTIL ?? ""),
+  } : undefined;
   const body = JSON.stringify({
+    ...(trial ? { ownerVideo: trial } : {}),
     object: "page",
     entry: [{ id: subject.pageId, messaging: [event] }],
   });
