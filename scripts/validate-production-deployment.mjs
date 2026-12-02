@@ -74,7 +74,7 @@ const PINNED_NODE_BASE_IMAGE =
   "node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43";
 const PINNED_GATEWAY_NODE_BASE_IMAGE =
   "node:24-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df";
-const PINNED_FFMPEG_VERSION = "8.1.3-r0";
+const PINNED_FFMPEG_VERSION = "8.1.4-r0";
 const PINNED_MYSQL_IMAGE =
   "mysql:8.4.11@sha256:1d6b6a8fcee8ff758ff151d017f5203cd06792a0e698f0a593c9dfcb14609cf0";
 const PINNED_REDIS_IMAGE =
@@ -2481,6 +2481,10 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
       `${PRODUCTION_WORKFLOW_PATH} must require one exact immutable image input for every production target`,
     );
   }
+  for (const imageVariable of ["REVIEWED_IMAGE", "rollback_image"]) {
+    if (occurrenceCount(workflow, `node scripts/check-owner-pilot-image.mjs "$${imageVariable}"`) !== 1)
+      fail("image-gen deploy and rollback must check the reviewed pilot image marker");
+  }
   for (const [target, imageVariable, count] of [
     ["image-gen", "REVIEWED_IMAGE", 2],
     ["image-gen", "rollback_image", 2],
@@ -3530,7 +3534,8 @@ function assertPinnedRedisCiService(workflow, workflowPath) {
     workflow.match(/^\s+image:\s+redis:[^\s]+\s*$/gm) ?? [];
   if (
     redisServiceImages.length !== 1 ||
-    occurrenceCount(workflow, `image: ${PINNED_REDIS_IMAGE}`) !== 1
+    occurrenceCount(workflow, `image: ${PINNED_REDIS_IMAGE}`) !== 1 ||
+    [...workflow.matchAll(/\bredis:\d[^\s"']*/g)].some(([image]) => image !== PINNED_REDIS_IMAGE)
   ) {
     fail(
       `${workflowPath} must use the same exact reviewed immutable Redis service digest`,
@@ -3781,7 +3786,7 @@ function validateImageGenMigrationCi(rootDir) {
     "io.leaderbot.schema.minimum",
     "io.leaderbot.schema.maximum",
     "pnpm run db:migrate:test-bootstrap",
-    "pnpm run lint:server",
+    "\n          pnpm run lint:server\n",
     `io.leaderbot.base.node" }}' "$image")" = "${PINNED_NODE_BASE_IMAGE}"`,
     `io.leaderbot.runtime.ffmpeg" }}' "$image")" = "${PINNED_FFMPEG_VERSION}"`,
     'docker run --rm "$image" timeout -k 1s 1s true',
@@ -3795,7 +3800,9 @@ function validateImageGenMigrationCi(rootDir) {
     "pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4",
     "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6",
   ]) {
-    if (!imageCi.includes(pinnedAction)) {
+    const action = pinnedAction.split("@")[0];
+    const references = imageCi.split("\n").map(line => line.trim()).filter(line => line.startsWith(`uses: ${action}@`));
+    if (!references.length || references.some(line => line !== `uses: ${pinnedAction}`)) {
       fail("image-gen source CI must pin every third-party action");
     }
   }
@@ -4019,6 +4026,11 @@ function validateTrustedArtifactWorkflow(rootDir) {
   }
   for (const [needle, message] of [
     ["workflow_dispatch:", "must be manually dispatched"],
+    ["node scripts/prepare-owner-photo-pilot.mjs", "must reconstruct the pilot from its reviewed predecessor"],
+    ['pnpm --dir "$pilot" audit --audit-level=moderate', "must audit the pilot's own dependency tree"],
+    ["https://leaderbot.live/attestations/owner-photo-pilot/v1", "must attest the pilot's exact source materials"],
+    ['node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE"', "must authenticate the pilot predecessor"],
+    ['bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"', "must compare the assembled pilot with its builder and reviewed predecessor"],
     ["gateway-runtime", "must offer the trusted gateway runtime target"],
     ['test "$GITHUB_REF" = "refs/heads/main"', "must require main"],
     ["environment: production", "must use the protected environment"],
@@ -4255,7 +4267,7 @@ function validateTrustedArtifactWorkflow(rootDir) {
     occurrenceCount(
       workflow,
       "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4",
-    ) !== 3
+    ) !== 4 || occurrenceCount(workflow, "uses: actions/attest@") !== 4
   ) {
     fail(`${TRUSTED_ARTIFACT_WORKFLOW_PATH} must pin every attestation step`);
   }

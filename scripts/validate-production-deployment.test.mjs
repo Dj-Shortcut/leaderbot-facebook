@@ -2544,8 +2544,8 @@ describe("production deployment contract", () => {
     replaceFixtureText(
       root,
       "apps/image-gen/Dockerfile",
-      "ARG FFMPEG_VERSION=8.1.3-r0",
-      "ARG FFMPEG_VERSION=8.1.3",
+      "ARG FFMPEG_VERSION=8.1.4-r0",
+      "ARG FFMPEG_VERSION=8.1.4",
     );
 
     expect(() => validateProductionRepository(root)).toThrow(
@@ -3749,6 +3749,19 @@ describe("production deployment contract", () => {
 
     expect(() => validateProductionRepository(root)).toThrow(
       "must pin every attestation step",
+    );
+  });
+
+  it("requires the pilot image to match the verified predecessor and rebuilt distribution", () => {
+    const root = createRepositoryFixture();
+    replaceFixtureText(
+      root,
+      ".github/workflows/build-production-artifacts.yml",
+      'bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"',
+      'echo "Distribution check skipped"',
+    );
+    expect(() => validateProductionRepository(root)).toThrow(
+      "must compare the assembled pilot with its builder and reviewed predecessor",
     );
   });
 

@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image_gen: ${{ steps.classify.outputs.image_gen }}
+      owner_photo_pilot: ${{ steps.pilot.outputs.changed }}
     steps:
       - name: Checkout history for exact change classification
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -29,6 +30,102 @@ jobs:
         env:
           CI_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/classify-ci-changes.mjs
+
+      - name: Identify owner photo pilot inputs
+        id: pilot
+        env:
+          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from "node:fs";
+          import { changedPathsFromGit } from "./scripts/classify-ci-changes.mjs";
+          const inputs = new Set([
+            ".github/workflows/build-production-artifacts.yml",
+            ".github/workflows/image-gen-ci.yml",
+            "scripts/prepare-owner-photo-pilot.mjs",
+            "scripts/check-owner-pilot-distribution.sh",
+            "apps/image-gen/server/generationGuard.atomic.test.ts",
+          ]);
+          const paths = changedPathsFromGit();
+          const changed = !paths || paths.some(path =>
+            path.startsWith("deploy/production/owner-photo-pilot/") || inputs.has(path));
+          appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
+          JS
+
+  owner-photo-pilot:
+    name: Verify the assembled owner photo pilot
+    needs: changes
+    if: needs.changes.outputs.owner_photo_pilot == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out release recipe and source history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - name: Activate the reviewed pnpm version
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.28.1 --activate
+      - name: Materialize reviewed candidate
+        run: node scripts/prepare-owner-photo-pilot.mjs "$RUNNER_TEMP/owner-photo-pilot"
+      - name: Install candidate lockfile
+        id: install
+        working-directory: ${{ runner.temp }}/owner-photo-pilot/apps/image-gen
+        run: pnpm install --frozen-lockfile
+      - name: Type-check, test and build candidate bundles
+        working-directory: ${{ runner.temp }}/owner-photo-pilot/apps/image-gen
+        run: |
+          pnpm run lint
+          LINT_BASE_REF=HEAD pnpm run lint:server:release
+          pnpm run check
+          pnpm run test
+          pnpm run build:docker
+      - name: Test replay and privacy against ephemeral Redis
+        working-directory: ${{ runner.temp }}/owner-photo-pilot/apps/image-gen
+        env:
+          RUN_REDIS_INTEGRATION: "1"
+          REDIS_URL: redis://127.0.0.1:6379/14
+        run: |
+          image="redis:7-alpine@sha256:ff02b58f971e7d7d156a1267e283fcbbeee91773b6aa36c49dac28ecfe28eadf"
+          container="$(docker run --detach --publish 127.0.0.1:6379:6379 "$image")"
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          for attempt in {1..30}; do
+            if docker exec "$container" redis-cli ping | grep -qx PONG; then break; fi
+            test "$attempt" -lt 30
+            sleep 1
+          done
+          pnpm exec vitest run --no-file-parallelism \
+            server/webhookIngressPrivacy.redis.test.ts \
+            server/webhookReplayProtection.redis.test.ts
+      - name: Verify the full pilot image against a local test predecessor
+        run: |
+          set -euo pipefail
+          docker build --tag owner-photo-pilot-ci-base - <<'DOCKER'
+          FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43
+          LABEL io.leaderbot.test.predecessor="fixture"
+          RUN mkdir -p /app/dist && touch /app/dist/stale.js /app/ci-base-marker
+          DOCKER
+          context="$RUNNER_TEMP/owner-photo-pilot/apps/image-gen"
+          args=(--builder default --platform linux/amd64 --file deploy/production/owner-photo-pilot/Dockerfile
+            --build-arg PILOT_BASE_IMAGE=owner-photo-pilot-ci-base --build-arg "SOURCE_REVISION=$GITHUB_SHA")
+          evidence="$RUNNER_TEMP/owner-photo-pilot-dist.tar"
+          docker buildx build "${args[@]}" --target pilot_dist_evidence --output "type=tar,dest=$evidence" "$context"
+          docker buildx build "${args[@]}" --target runtime --load --tag owner-photo-pilot-ci "$context"
+          docker run --rm --network none --entrypoint sh owner-photo-pilot-ci -ec \
+            'test -f /app/ci-base-marker && test ! -e /app/dist/stale.js'
+          bash scripts/check-owner-pilot-distribution.sh owner-photo-pilot-ci-base owner-photo-pilot-ci "$GITHUB_SHA" "$evidence"
+      - name: Audit the candidate's own dependencies
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}/owner-photo-pilot/apps/image-gen
+        run: pnpm audit --audit-level=moderate
 
   checks:
     needs: changes
@@ -152,7 +249,7 @@ jobs:
           test "$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.schema.minimum" }}' "$image")" = "0018_credit_checkout_reservation"
           test "$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.schema.maximum" }}' "$image")" = "0018_credit_checkout_reservation"
           test "$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.base.node" }}' "$image")" = "node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43"
-          test "$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.runtime.ffmpeg" }}' "$image")" = "8.1.3-r0"
+          test "$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.runtime.ffmpeg" }}' "$image")" = "8.1.4-r0"
           docker run --rm "$image" test -s /app/dist/billing-trigger-runtime-preflight.cjs
           docker run --rm "$image" test -s /app/dist/enable-test-payments.cjs
           docker run --rm --entrypoint node "$image" --check /app/dist/enable-test-payments.cjs

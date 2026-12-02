@@ -116,6 +116,40 @@ function fixture(options = {}) {
 }
 
 describe("production artifact attestations after the repository rename", () => {
+  const pilot = {
+    baseImage: ROLLBACK, baseTree: "2".repeat(40), baseCommit: "3".repeat(40),
+    candidateTree: "4".repeat(40), ffmpegVersion: "8.1.4-r0",
+  };
+  const pilotPredicate = "https://leaderbot.live/attestations/owner-photo-pilot/v1";
+  function pilotFixture(change) {
+    return fixture({
+      repository: CURRENT,
+      mutateApp: app => { app.reviewedOwnerPhotoPilotMaterials = { [IMAGE]: pilot }; },
+      mutateResult(result) {
+        const { statement } = result.verificationResult;
+        if (statement.predicateType === pilotPredicate) {
+          statement.predicate = { ...pilot };
+          change?.(result);
+        }
+      },
+    });
+  }
+  it("verifies the primary provenance and a second signed pilot tree", () => {
+    const state = pilotFixture();
+    expect(state.verify()).toHaveLength(1);
+    expect(state.run.mock.calls.filter(([,args]) => args[1] === "verify")).toHaveLength(2);
+    state.assertClean();
+  });
+  it("rejects a correctly signed pilot with a different tree", () => {
+    const state = pilotFixture(result => { result.verificationResult.statement.predicate.candidateTree = "0".repeat(40); });
+    expect(() => state.verify()).toThrow("production_artifact_attestation_rejected");
+    state.assertClean();
+  });
+  it("rejects the material predicate alone on a regular runtime", () => {
+    const state = fixture({ repository: CURRENT });
+    expect(() => state.verify(IMAGE, pilotPredicate)).toThrow();
+    expect(state.run).not.toHaveBeenCalled();
+  });
   it.each([HISTORICAL, CURRENT])("fetches from the current repository and verifies the exact %s manifest identity", (repository) => {
     const state = fixture({ repository });
     const result = state.verify();

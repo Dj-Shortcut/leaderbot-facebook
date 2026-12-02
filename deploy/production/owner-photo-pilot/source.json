@@ -1,0 +1,7 @@
+{
+  "baseCommit": "3512e522aacdc5643b1c2824aaa91181bb386fe9",
+  "baseImage": "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
+  "baseTree": "0c9e1ee5c976acd1e90b2d6e93f7e923582984af",
+  "candidateTree": "885892b9518bfecbd641433933c1bf9eb0f94cf0",
+  "ffmpegVersion": "8.1.4-r0"
+}

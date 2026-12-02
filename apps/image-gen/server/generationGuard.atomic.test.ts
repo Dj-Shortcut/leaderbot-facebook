@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   appendCostLedgerEntry,
@@ -25,6 +25,7 @@ function tenantScope(userKey: string) {
 
 describe("atomic Messenger spend admission", () => {
   beforeEach(async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW.getTime());
     delete process.env.REDIS_URL;
     delete process.env.MESSENGER_GLOBAL_MONTHLY_SPEND_CAP_USD;
     delete process.env.MESSENGER_USER_DAILY_SPEND_CAP_USD;
@@ -35,6 +36,7 @@ describe("atomic Messenger spend admission", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     delete process.env.MESSENGER_GLOBAL_DAILY_SPEND_CAP_USD;
     delete process.env.MESSENGER_GLOBAL_MONTHLY_SPEND_CAP_USD;
     delete process.env.MESSENGER_USER_DAILY_SPEND_CAP_USD;

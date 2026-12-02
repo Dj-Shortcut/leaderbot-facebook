@@ -12,6 +12,7 @@ on:
           - gateway-runtime
           - image-gen-bridge
           - image-gen-runtime
+          - image-gen-owner-photo-pilot
           - storage-proxy
 
 permissions:
@@ -53,6 +54,7 @@ jobs:
       - name: Checkout exact source
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node
@@ -78,6 +80,16 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.28.1 --activate
           pnpm --dir apps/image-gen install --frozen-lockfile
+
+      - name: Prepare and audit the exact owner pilot source before registry access
+        if: inputs.target == 'image-gen-owner-photo-pilot'
+        run: |
+          node scripts/prepare-owner-photo-pilot.mjs "$RUNNER_TEMP/owner-photo-pilot"
+          pilot="$RUNNER_TEMP/owner-photo-pilot/apps/image-gen"
+          pnpm --dir "$pilot" audit --audit-level=moderate
+          pnpm --dir "$pilot" install --frozen-lockfile
+          pnpm --dir "$pilot" check
+          pnpm --dir "$pilot" test
 
       - name: Install exact verified flyctl
         timeout-minutes: 3
@@ -142,6 +154,15 @@ jobs:
               schema_maximum="0018_credit_checkout_reservation"
               base_image=""
               ;;
+            image-gen-owner-photo-pilot)
+              app="leaderbot-fb-image-gen"
+              context="$RUNNER_TEMP/owner-photo-pilot/apps/image-gen"
+              dockerfile="deploy/production/owner-photo-pilot/Dockerfile"
+              kind="runtime"
+              schema_minimum="0018_credit_checkout_reservation"
+              schema_maximum="0018_credit_checkout_reservation"
+              base_image="$(jq -er .baseImage deploy/production/owner-photo-pilot/source.json)"
+              ;;
             storage-proxy)
               app="leaderbot-storage-proxy"
               context="apps/image-gen/storage-proxy"
@@ -197,6 +218,16 @@ jobs:
           test -n "$FLY_API_TOKEN"
           flyctl auth docker
 
+      - name: Verify the owner pilot predecessor before building
+        if: inputs.target == 'image-gen-owner-photo-pilot'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker pull "$ARTIFACT_BASE_IMAGE"
+          node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE" >/dev/null
+          base_commit="$(jq -er .baseCommit deploy/production/owner-photo-pilot/source.json)"
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ARTIFACT_BASE_IMAGE")" = "$base_commit"
+
       - name: Build and push exact artifact
         id: image
         run: |
@@ -208,6 +239,9 @@ jobs:
             --build-arg "SOURCE_REVISION=$GITHUB_SHA"
             --tag "$ARTIFACT_TAG"
           )
+          if [[ "$ARTIFACT_DOCKERFILE" = "deploy/production/owner-photo-pilot/Dockerfile" ]]; then
+            args+=(--build-arg "PILOT_BASE_IMAGE=$ARTIFACT_BASE_IMAGE")
+          fi
           if [[ -n "$ARTIFACT_DOCKERFILE" ]]; then
             args+=(--file "$ARTIFACT_DOCKERFILE")
           fi
@@ -256,7 +290,7 @@ jobs:
           fi
           if [[ "$ARTIFACT_APP" = "leaderbot-fb-image-gen" && "$ARTIFACT_KIND" = "runtime" ]]; then
             ffmpeg_version="$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.runtime.ffmpeg" }}' "$ARTIFACT_IMAGE")"
-            test "$ffmpeg_version" = "8.1.3-r0"
+            test "$ffmpeg_version" = "8.1.4-r0"
           fi
           if [[ "$ARTIFACT_KIND" = "migration-bridge" ]]; then
             base="$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.bridge.base-image" }}' "$ARTIFACT_IMAGE")"
@@ -344,7 +378,7 @@ jobs:
           fi
 
       - name: Prove runtime refuses pre-credit schemas and accepts exact 0018
-        if: inputs.target == 'image-gen-runtime'
+        if: inputs.target == 'image-gen-runtime' || inputs.target == 'image-gen-owner-photo-pilot'
         run: |
           docker run --rm "$ARTIFACT_IMAGE" timeout -k 1s 1s true
           docker run --rm --entrypoint node "$ARTIFACT_IMAGE" --check /app/dist/index.cjs
@@ -393,6 +427,16 @@ jobs:
             sleep 1
           done
 
+      - name: Verify the complete owner pilot distribution against the exact compiled source and predecessor
+        if: inputs.target == 'image-gen-owner-photo-pilot'
+        run: |
+          set -euo pipefail
+          builder_tar="$RUNNER_TEMP/owner-pilot-builder.tar"
+          docker buildx build --platform linux/amd64 --target pilot_dist_evidence \
+            --build-arg "PILOT_BASE_IMAGE=$ARTIFACT_BASE_IMAGE" --build-arg "SOURCE_REVISION=$GITHUB_SHA" \
+            --file "$ARTIFACT_DOCKERFILE" --output "type=tar,dest=$builder_tar" "$ARTIFACT_CONTEXT"
+          bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"
+
       - name: Remove registry credential before attestation
         if: always()
         run: docker logout registry.fly.io
@@ -403,6 +447,17 @@ jobs:
         with:
           subject-name: registry.fly.io/${{ steps.contract.outputs.app }}
           subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: false
+
+      - name: Attest the owner pilot materials
+        if: inputs.target == 'image-gen-owner-photo-pilot'
+        id: pilot-material
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: registry.fly.io/${{ steps.contract.outputs.app }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          predicate-type: https://leaderbot.live/attestations/owner-photo-pilot/v1
+          predicate-path: deploy/production/owner-photo-pilot/source.json
           push-to-registry: false
 
       - name: Create bridge-material predicate
@@ -461,6 +516,7 @@ jobs:
           PROVENANCE_ATTESTATION_ID: ${{ steps.provenance.outputs.attestation-id }}
           PROVENANCE_ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
           PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          PILOT_BUNDLE: ${{ steps.pilot-material.outputs.bundle-path }}
           BRIDGE_ATTESTATION_ID: ${{ steps.bridge-material.outputs.attestation-id }}
           BRIDGE_ATTESTATION_URL: ${{ steps.bridge-material.outputs.attestation-url }}
           BRIDGE_BUNDLE: ${{ steps.bridge-material.outputs.bundle-path }}
@@ -471,6 +527,9 @@ jobs:
           output="$RUNNER_TEMP/leaderbot-production-artifact"
           mkdir -p "$output"
           cp "$PROVENANCE_BUNDLE" "$output/provenance.json"
+          if [[ -n "$PILOT_BUNDLE" ]]; then
+            cp "$PILOT_BUNDLE" "$output/owner-photo-pilot.json"
+          fi
           if [[ -n "$BRIDGE_BUNDLE" ]]; then
             cp "$BRIDGE_BUNDLE" "$output/bridge-material.json"
           fi
