@@ -23,7 +23,7 @@ git(target, "checkout", "--detach", policy.baseCommit);
 git(target, "apply", "--index", path.join(recipe, "webhook-hooks.patch"));
 const files = [
   ["stagingTestRelay.ts","apps/image-gen/server/_core/meta/stagingTestRelay.ts"],
-  ["stagingTestRelay.test.ts","apps/image-gen/server/stagingTestRelay.test.ts"],
+  ["stagingTestRelay.test.ts.fixture","apps/image-gen/server/stagingTestRelay.test.ts"],
 ];
 for (const [source, dest] of files) copyFileSync(path.join(recipe, source), path.join(target,dest));
 const clockTest = "apps/image-gen/server/generationGuard.atomic.test.ts";

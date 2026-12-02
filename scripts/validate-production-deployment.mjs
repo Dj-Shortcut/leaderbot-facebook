@@ -3534,7 +3534,8 @@ function assertPinnedRedisCiService(workflow, workflowPath) {
     workflow.match(/^\s+image:\s+redis:[^\s]+\s*$/gm) ?? [];
   if (
     redisServiceImages.length !== 1 ||
-    occurrenceCount(workflow, `image: ${PINNED_REDIS_IMAGE}`) !== 1
+    occurrenceCount(workflow, `image: ${PINNED_REDIS_IMAGE}`) !== 1 ||
+    [...workflow.matchAll(/\bredis:\d[^\s"']*/g)].some(([image]) => image !== PINNED_REDIS_IMAGE)
   ) {
     fail(
       `${workflowPath} must use the same exact reviewed immutable Redis service digest`,
@@ -3799,7 +3800,9 @@ function validateImageGenMigrationCi(rootDir) {
     "pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4",
     "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6",
   ]) {
-    if (!imageCi.includes(pinnedAction)) {
+    const action = pinnedAction.split("@")[0];
+    const references = imageCi.split("\n").map(line => line.trim()).filter(line => line.startsWith(`uses: ${action}@`));
+    if (!references.length || references.some(line => line !== `uses: ${pinnedAction}`)) {
       fail("image-gen source CI must pin every third-party action");
     }
   }

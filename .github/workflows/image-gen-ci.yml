@@ -65,14 +65,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Set up pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: 10.28.1
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
+      - name: Activate the reviewed pnpm version
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.28.1 --activate
       - name: Materialize reviewed candidate
         run: node scripts/prepare-owner-photo-pilot.mjs "$RUNNER_TEMP/owner-photo-pilot"
       - name: Install candidate lockfile
