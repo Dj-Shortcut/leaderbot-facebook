@@ -450,6 +450,7 @@ jobs:
           fly auth docker
           docker pull "$REVIEWED_IMAGE"
           node scripts/verify-production-artifact-attestation.mjs image-gen "$REVIEWED_IMAGE" > /dev/null
+          node scripts/check-owner-pilot-image.mjs "$REVIEWED_IMAGE"
           actual_source_commit="$(docker image inspect \
             --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' \
             "$REVIEWED_IMAGE")"
@@ -522,6 +523,7 @@ jobs:
           docker pull "$rollback_image"
           if [[ "$rollback_kind" != "legacy-bootstrap" ]]; then
             node scripts/verify-production-artifact-attestation.mjs image-gen "$rollback_image" > /dev/null
+            node scripts/check-owner-pilot-image.mjs "$rollback_image"
             actual_rollback_source_commit="$(docker image inspect \
               --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' \
               "$rollback_image")"

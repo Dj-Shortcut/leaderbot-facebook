@@ -1,0 +1,125 @@
+diff --git a/apps/image-gen/server/_core/meta/webhookIngressQueue.ts b/apps/image-gen/server/_core/meta/webhookIngressQueue.ts
+index 87bf978a5dbd5d18273c05eda46ef2bf151244f6..31610400388087c93a20f6924731cb082f18e3cc 100644
+--- a/apps/image-gen/server/_core/meta/webhookIngressQueue.ts
++++ b/apps/image-gen/server/_core/meta/webhookIngressQueue.ts
+@@ -1,4 +1,10 @@
+ import { createHash, randomUUID } from "node:crypto";
++import {
++  deliverStagingTestEvent,
++  isStagingTestDelivery,
++  makeStagingTestDelivery,
++  normalizeTesterErase,
++} from "./stagingTestRelay";
+ import {
+   ensureRedisReady,
+   getRedisClient,
+@@ -51,7 +57,7 @@ const DEFAULT_WEBHOOK_INGRESS_DEAD_MAX_ITEMS = 1_000;
+ type WebhookChannel = "facebook" | "whatsapp";
+ type WebhookIngressPrivacyControl = "erasure_retry";
+
+-type WebhookIngressSubject = {
++export type WebhookIngressSubject = {
+   workspaceId: number;
+   channelConnectionId: number;
+   bindingEpoch: number;
+@@ -363,7 +369,8 @@ function hasExactWebhookIngressPrivacyScope(
+ }
+
+ async function createFacebookIngressDeliveries(
+-  payload: unknown
++  payload: unknown,
++  allowStagingRelay = false
+ ): Promise<WebhookIngressUnit[]> {
+   if (!payload || typeof payload !== "object") return [];
+   const entries = (payload as { entry?: unknown; object?: unknown }).entry;
+@@ -427,9 +434,20 @@ async function createFacebookIngressDeliveries(
+         }
+         throw error;
+       }
++      const subject = { ...ownership, userKey, privacyEpoch };
++      const localEvent = allowStagingRelay
++        ? normalizeTesterErase(messengerEvent, subject)
++        : messengerEvent;
++      const stagingDelivery =
++        allowStagingRelay && localEvent === messengerEvent && object === "page"
++          ? await makeStagingTestDelivery(messengerEvent, subject)
++          : undefined;
+       deliveries.push({
+-        payload: { object, entry: [{ ...entry, messaging: [event] }] },
+-        subjects: [{ ...ownership, userKey, privacyEpoch }],
++        payload: stagingDelivery ?? {
++          object,
++          entry: [{ ...entry, messaging: [localEvent] }],
++        },
++        subjects: [subject],
+       });
+     }
+   }
+@@ -655,6 +673,13 @@ async function processQueuedWebhookDelivery(
+     throw new Error("Meta webhook delivery privacy scope is unavailable");
+   }
+   const subject = delivery.subjects[0];
++  if (
++    delivery.channel === "facebook" &&
++    isStagingTestDelivery(delivery.payload)
++  ) {
++    await deliverStagingTestEvent(delivery.payload.event, subject);
++    return;
++  }
+   if (delivery.channel === "whatsapp") {
+     const events = extractWhatsAppEvents(delivery.payload);
+     const event = events[0];
+@@ -795,7 +820,7 @@ export async function enqueueWebhookIngressDelivery(
+ ): Promise<void> {
+   const units =
+     channel === "facebook"
+-      ? await createFacebookIngressDeliveries(payload)
++      ? await createFacebookIngressDeliveries(payload, true)
+       : await createWhatsAppIngressDeliveries(payload);
+   for (const unit of units) {
+     const persist = () =>
+diff --git a/apps/image-gen/server/_core/webhookReplayProtection.ts b/apps/image-gen/server/_core/webhookReplayProtection.ts
+index 70663dc46d40d6813837303666cad8fcf6602c97..52e481739d9d8249611dd1a430a81ec1365b730b 100644
+--- a/apps/image-gen/server/_core/webhookReplayProtection.ts
++++ b/apps/image-gen/server/_core/webhookReplayProtection.ts
+@@ -627,6 +627,40 @@ export async function claimWebhookReplayKey(key: string): Promise<boolean> {
+   return result === "OK";
+ }
+
++/** Reserve the same replay slot as the Fly handler. A lost staging ack can be
++ * retried only by staging. Keep the reservation beyond the ingress queue TTL. */
++export async function claimMessengerStagingRelay(
++  key: string,
++  scope: {
++    workspaceId: number;
++    channelConnectionId: number;
++    bindingEpoch: number;
++    privacyEpoch: number;
++    pageId: string;
++    userKey: string;
++  }
++): Promise<boolean> {
++  const redis = await getRedisClient();
++  const replayKey = toRedisReplayKey(key);
++  const marker = [
++    "staging_messenger_v1",
++    scope.workspaceId,
++    scope.channelConnectionId,
++    scope.bindingEpoch,
++    scope.privacyEpoch,
++    scope.pageId,
++    scope.userKey,
++  ].join(":");
++  const reserved = await redis.set(
++    replayKey,
++    marker,
++    "EX",
++    Math.max(7 * 86400, getReplayTtlSeconds()),
++    "NX"
++  );
++  return reserved === "OK" || (await redis.get(replayKey)) === marker;
++}
++
+ export async function claimWhatsAppWebhookReplayLeaseWithDeps(input: {
+   key: string;
+   deps: WhatsAppWebhookReplayDeps;

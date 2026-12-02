@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -15,6 +16,7 @@ const REPOSITORY_ID = "1238456123";
 const OWNER_ID = "78924184";
 const WORKFLOW = ".github/workflows/build-production-artifacts.yml";
 const SOURCE_REF = "refs/heads/main";
+const PILOT_PREDICATE = "https://leaderbot.live/attestations/owner-photo-pilot/v1";
 const SLSA_PREDICATE = "https://slsa.dev/provenance/v1";
 const BRIDGE_PREDICATE = "https://leaderbot.live/attestations/migration-bridge/v1";
 const reject = () => {
@@ -49,7 +51,13 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
   const repository = repositories[image];
   if (![REPOSITORY, HISTORICAL_REPOSITORY].includes(repository)) reject();
   const predicateType = options.predicateType ?? SLSA_PREDICATE;
-  if (
+  const pilotMaterials = app.reviewedOwnerPhotoPilotMaterials?.[image];
+  if (predicateType === PILOT_PREDICATE) {
+    if (target !== "image-gen" || kind !== "runtime" || repository !== REPOSITORY ||
+        !pilotMaterials || pilotMaterials.ffmpegVersion !== "8.1.3-r0" ||
+        !/^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(pilotMaterials.baseImage) ||
+        ![pilotMaterials.baseCommit, pilotMaterials.baseTree, pilotMaterials.candidateTree].every(value => /^[a-f0-9]{40}$/.test(value))) reject();
+  } else if (
     predicateType !== SLSA_PREDICATE &&
     (predicateType !== BRIDGE_PREDICATE ||
       kind !== "migration-bridge" ||
@@ -60,6 +68,7 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
     sourceCommit,
     repository,
     predicateType,
+    pilotMaterials,
     workflow: `https://github.com/${repository}/${WORKFLOW}@${SOURCE_REF}`,
   };
 }
@@ -83,6 +92,7 @@ export function validateVerifiedAttestations(results, policy) {
       certificate.buildSignerURI !== policy.workflow ||
       certificate.buildSignerDigest !== policy.sourceCommit ||
       verified.statement?.predicateType !== policy.predicateType ||
+      (policy.predicateType === PILOT_PREDICATE && !isDeepStrictEqual(verified.statement.predicate, policy.pilotMaterials)) ||
       !Array.isArray(verified.statement?.subject) ||
       !verified.statement.subject.some(
         (subject) => subject?.digest?.sha256 === policy.image.split("@sha256:")[1],
@@ -131,7 +141,11 @@ export function verifyProductionArtifactAttestation(target, image, options = {})
       "--predicate-type", policy.predicateType,
       "--format", "json",
     ], commandOptions);
-    return validateVerifiedAttestations(JSON.parse(output), policy);
+    const results = validateVerifiedAttestations(JSON.parse(output), policy);
+    if (policy.predicateType === SLSA_PREDICATE && policy.pilotMaterials) {
+      verifyProductionArtifactAttestation(target, image, { ...options, predicateType: PILOT_PREDICATE });
+    }
+    return results;
   } catch {
     // Child-process errors can contain environment or registry diagnostics.
     reject();

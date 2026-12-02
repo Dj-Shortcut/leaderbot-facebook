@@ -2481,6 +2481,10 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
       `${PRODUCTION_WORKFLOW_PATH} must require one exact immutable image input for every production target`,
     );
   }
+  for (const imageVariable of ["REVIEWED_IMAGE", "rollback_image"]) {
+    if (occurrenceCount(workflow, `node scripts/check-owner-pilot-image.mjs "$${imageVariable}"`) !== 1)
+      fail("image-gen deploy and rollback must check the reviewed pilot image marker");
+  }
   for (const [target, imageVariable, count] of [
     ["image-gen", "REVIEWED_IMAGE", 2],
     ["image-gen", "rollback_image", 2],
@@ -4019,6 +4023,10 @@ function validateTrustedArtifactWorkflow(rootDir) {
   }
   for (const [needle, message] of [
     ["workflow_dispatch:", "must be manually dispatched"],
+    ["node scripts/prepare-owner-photo-pilot.mjs", "must reconstruct the pilot from its reviewed predecessor"],
+    ['pnpm --dir "$pilot" audit --audit-level=moderate', "must audit the pilot's own dependency tree"],
+    ["https://leaderbot.live/attestations/owner-photo-pilot/v1", "must attest the pilot's exact source materials"],
+    ['node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE"', "must authenticate the pilot predecessor"],
     ["gateway-runtime", "must offer the trusted gateway runtime target"],
     ['test "$GITHUB_REF" = "refs/heads/main"', "must require main"],
     ["environment: production", "must use the protected environment"],
@@ -4255,7 +4263,7 @@ function validateTrustedArtifactWorkflow(rootDir) {
     occurrenceCount(
       workflow,
       "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4",
-    ) !== 3
+    ) !== 4 || occurrenceCount(workflow, "uses: actions/attest@") !== 4
   ) {
     fail(`${TRUSTED_ARTIFACT_WORKFLOW_PATH} must pin every attestation step`);
   }

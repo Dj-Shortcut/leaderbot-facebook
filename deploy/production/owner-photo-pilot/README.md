@@ -1,0 +1,18 @@
+# Owner photo pilot on the legacy Messenger callback
+
+This proposed build allows the owner to send a synthetic photo through the existing Fly callback to the staging Worker. It is scoped to one configured Page, one page-scoped sender, an active consent record, the same binding and privacy epoch, and a window of at most one hour. All configuration is unset by default. The private recipient identifier belongs in the runtime environment.
+
+The relay accepts the owner's test image, the staging consent buttons, the video-balance inquiry and one fixed motion description following that image. Fly retains the normal erasure and confirmation flow. Only a price quote can result from the motion. Starting generation or purchasing is outside this pilot. A network timeout suppresses a duplicate send. A fresh synthetic test event is necessary if no receipt arrives.
+
+## Reproduce the candidate
+
+`node scripts/prepare-owner-photo-pilot.mjs /path/to/a/new/checkout` materializes the exact reviewed predecessor recorded in `source.json`, applies the two webhook integration changes and copies the pilot source and tests. The resulting application Git tree must match the reviewed tree. The clock fix in the legacy budget test keeps its fixed date within that test's retention window. Run `pnpm install --frozen-lockfile`, `pnpm audit --audit-level=moderate`, `pnpm check` and `pnpm test` from the generated `apps/image-gen` directory. CI also runs the relevant Redis-backed privacy and replay tests.
+
+The protected builder can generate an image only after the actual candidate passes its dependency audit. The original source lock currently fails that check. The ordinary main-branch application and the active production manifest are unchanged by this recipe. Candidate-specific dependency repairs need fresh review and a new tree hash.
+
+## Reviewed build and rollout
+
+1. After review, green candidate CI and merge, dispatch the existing **Build trusted production artifact** workflow from protected main with target `image-gen-owner-photo-pilot`. It authenticates the reviewed predecessor, builds one server entry point and derives its runtime from the exact immutable predecessor image. The Docker layer also installs the required ffmpeg 8.1.3-r0 security update. All other application files, the startup command and schema must pass the existing runtime checks.
+2. Keep the primary GitHub provenance and the extra signed `owner-photo-pilot.json` material record. Both bind the image digest, canonical repository, protected workflow and main recipe SHA. The material record additionally binds the old source, old image, assembled source tree and ffmpeg requirement.
+3. Promote separately through the normal reviewed manifest PR. Add the exact new digest, its main recipe SHA and the `Dj-Shortcut/leaderbot-facebook` signer. Under `apps["image-gen"].reviewedOwnerPhotoPilotMaterials[<exact digest>]`, retain the signed predicate object from `source.json`. Preserve the settled predecessor tuple, recovery config and schema support for rollback. The protected deploy validates the image marker against this mapping for both the candidate and the rollback image.
+4. Independently confirm that the Cloudflare staging receiver accepts the agreed HMAC contract on `/internal/fly-messenger-test`, checks its own consent and can return a quote without a provider call. Only then enable the pilot with `LEADERBOT_STAGING_TEST_PAGE_ID`, `LEADERBOT_STAGING_TEST_PSID`, shared `LEADERBOT_STAGING_RELAY_SECRET` and bounded UTC `LEADERBOT_STAGING_TEST_FROM` and `LEADERBOT_STAGING_TEST_UNTIL`. Remove the configuration after checking staging erasure for the synthetic test. A customer cutover needs its own review.
