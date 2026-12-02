@@ -423,4 +423,28 @@ describe("Fly to staging Messenger relay", () => {
     for (const i of [4, 5])
       expect(stored[i]!.payload).toEqual({ object: "page", entry: [] });
   });
+  it("only sends the one-shot owner offer after independent enrollment and stamps immutable privacy scope", async () => {
+    const run = "12345678-1000-4000-8000-123456789012";
+    const ask = (mid: string) => events(tester, { message: { mid, text: "Vraag mijn eenmalige testvideo" } });
+    vi.stubEnv("LEADERBOT_OWNER_VIDEO_ENABLED", "true");
+    vi.stubEnv("LEADERBOT_OWNER_VIDEO_RUN", run);
+    vi.stubEnv("LEADERBOT_OWNER_VIDEO_VERIFIED_PSID", "1234");
+    await enqueueWebhookIngressDelivery("facebook", batch([ask("unverified")]));
+    expect(stored[0]!.payload).toEqual({ object: "page", entry: [] });
+    vi.stubEnv("LEADERBOT_OWNER_VIDEO_VERIFIED_PSID", tester);
+    await enqueueWebhookIngressDelivery("facebook", batch([ask("allowed")]));
+    await processDelivery(1);
+    const first = JSON.parse(mocks.fetch.mock.calls[0]![1].body).ownerVideo;
+    expect(first).toMatchObject({ phase: "offer", run });
+    expect(first.scope).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(first)).not.toContain(tester);
+    mocks.admitPrivacy.mockResolvedValue(2);
+    await enqueueWebhookIngressDelivery("facebook", batch([ask("new-epoch")]));
+    await processDelivery(2);
+    expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body).ownerVideo.scope).not.toBe(first.scope);
+    mocks.readState.mockResolvedValue({ consentGiven: true, pendingDeleteConfirm: true });
+    await enqueueWebhookIngressDelivery("facebook", batch([ask("erasing")]));
+    expect(stored[3]!.payload).toEqual({ object: "page", entry: [] });
+  });
+
 });
