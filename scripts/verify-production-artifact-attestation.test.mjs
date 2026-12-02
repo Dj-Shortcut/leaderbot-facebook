@@ -118,7 +118,7 @@ function fixture(options = {}) {
 describe("production artifact attestations after the repository rename", () => {
   const pilot = {
     baseImage: ROLLBACK, baseTree: "2".repeat(40), baseCommit: "3".repeat(40),
-    candidateTree: "4".repeat(40), ffmpegVersion: "8.1.3-r0",
+    candidateTree: "4".repeat(40), ffmpegVersion: "8.1.4-r0",
   };
   const pilotPredicate = "https://leaderbot.live/attestations/owner-photo-pilot/v1";
   function pilotFixture(change) {

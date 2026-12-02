@@ -74,7 +74,7 @@ const PINNED_NODE_BASE_IMAGE =
   "node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43";
 const PINNED_GATEWAY_NODE_BASE_IMAGE =
   "node:24-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df";
-const PINNED_FFMPEG_VERSION = "8.1.3-r0";
+const PINNED_FFMPEG_VERSION = "8.1.4-r0";
 const PINNED_MYSQL_IMAGE =
   "mysql:8.4.11@sha256:1d6b6a8fcee8ff758ff151d017f5203cd06792a0e698f0a593c9dfcb14609cf0";
 const PINNED_REDIS_IMAGE =
@@ -3786,7 +3786,7 @@ function validateImageGenMigrationCi(rootDir) {
     "io.leaderbot.schema.minimum",
     "io.leaderbot.schema.maximum",
     "pnpm run db:migrate:test-bootstrap",
-    "pnpm run lint:server",
+    "\n          pnpm run lint:server\n",
     `io.leaderbot.base.node" }}' "$image")" = "${PINNED_NODE_BASE_IMAGE}"`,
     `io.leaderbot.runtime.ffmpeg" }}' "$image")" = "${PINNED_FFMPEG_VERSION}"`,
     'docker run --rm "$image" timeout -k 1s 1s true',
@@ -4030,6 +4030,7 @@ function validateTrustedArtifactWorkflow(rootDir) {
     ['pnpm --dir "$pilot" audit --audit-level=moderate', "must audit the pilot's own dependency tree"],
     ["https://leaderbot.live/attestations/owner-photo-pilot/v1", "must attest the pilot's exact source materials"],
     ['node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE"', "must authenticate the pilot predecessor"],
+    ['bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"', "must compare the assembled pilot with its builder and reviewed predecessor"],
     ["gateway-runtime", "must offer the trusted gateway runtime target"],
     ['test "$GITHUB_REF" = "refs/heads/main"', "must require main"],
     ["environment: production", "must use the protected environment"],

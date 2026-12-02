@@ -21,6 +21,9 @@ if (git(root,"rev-parse",policy.baseCommit + ":apps/image-gen") !== policy.baseT
 git(root, "clone", "--no-checkout", "--no-hardlinks", "--", root, target);
 git(target, "checkout", "--detach", policy.baseCommit);
 git(target, "apply", "--index", path.join(recipe, "webhook-hooks.patch"));
+const dependencies = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+  .map(file => "apps/image-gen/" + file);
+git(target, "apply", "--index", path.join(recipe, "dependencies.patch"));
 const files = [
   ["stagingTestRelay.ts","apps/image-gen/server/_core/meta/stagingTestRelay.ts"],
   ["stagingTestRelay.test.ts.fixture","apps/image-gen/server/stagingTestRelay.test.ts"],
@@ -29,7 +32,7 @@ for (const [source, dest] of files) copyFileSync(path.join(recipe, source), path
 const clockTest = "apps/image-gen/server/generationGuard.atomic.test.ts";
 copyFileSync(path.join(root,clockTest),path.join(target,clockTest));
 git(target, "add", "--", ...files.map(([,dest]) => dest), clockTest);
-const expectedFiles = [...files.map(([,dest]) => dest), clockTest,
+const expectedFiles = [...files.map(([,dest]) => dest), clockTest, ...dependencies,
   "apps/image-gen/server/_core/meta/webhookIngressQueue.ts",
   "apps/image-gen/server/_core/webhookReplayProtection.ts"].sort();
 const actualFiles = git(target,"diff","--cached","--name-only",policy.baseCommit).split("\n").sort();

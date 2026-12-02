@@ -54,7 +54,7 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
   const pilotMaterials = app.reviewedOwnerPhotoPilotMaterials?.[image];
   if (predicateType === PILOT_PREDICATE) {
     if (target !== "image-gen" || kind !== "runtime" || repository !== REPOSITORY ||
-        !pilotMaterials || pilotMaterials.ffmpegVersion !== "8.1.3-r0" ||
+        !pilotMaterials || pilotMaterials.ffmpegVersion !== "8.1.4-r0" ||
         !/^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(pilotMaterials.baseImage) ||
         ![pilotMaterials.baseCommit, pilotMaterials.baseTree, pilotMaterials.candidateTree].every(value => /^[a-f0-9]{40}$/.test(value))) reject();
   } else if (

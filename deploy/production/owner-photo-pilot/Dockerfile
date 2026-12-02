@@ -7,13 +7,16 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 RUN pnpm install --frozen-lockfile
 COPY . .
-RUN pnpm exec esbuild server/_core/index.ts --platform=node --bundle --format=cjs --external:vite --outfile=/tmp/index.cjs
+RUN pnpm run build:docker
+
+FROM scratch AS pilot_dist_evidence
+COPY --from=builder /app/dist /dist
 
 FROM ${PILOT_BASE_IMAGE} AS runtime
 ARG SOURCE_REVISION
-ARG FFMPEG_VERSION=8.1.3-r0
+ARG FFMPEG_VERSION=8.1.4-r0
 LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
       io.leaderbot.runtime.ffmpeg="${FFMPEG_VERSION}" \
       io.leaderbot.owner-photo-pilot="v1"
-RUN apk add --no-cache "ffmpeg=${FFMPEG_VERSION}"
-COPY --from=builder /tmp/index.cjs /app/dist/index.cjs
+RUN apk add --no-cache "ffmpeg=${FFMPEG_VERSION}" && rm -rf /app/dist
+COPY --from=builder /app/dist /app/dist

@@ -290,7 +290,7 @@ jobs:
           fi
           if [[ "$ARTIFACT_APP" = "leaderbot-fb-image-gen" && "$ARTIFACT_KIND" = "runtime" ]]; then
             ffmpeg_version="$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.runtime.ffmpeg" }}' "$ARTIFACT_IMAGE")"
-            test "$ffmpeg_version" = "8.1.3-r0"
+            test "$ffmpeg_version" = "8.1.4-r0"
           fi
           if [[ "$ARTIFACT_KIND" = "migration-bridge" ]]; then
             base="$(docker image inspect --format '{{ index .Config.Labels "io.leaderbot.bridge.base-image" }}' "$ARTIFACT_IMAGE")"
@@ -427,16 +427,15 @@ jobs:
             sleep 1
           done
 
-      - name: Verify unchanged application files and the actual pilot security floor
+      - name: Verify the complete owner pilot distribution against the exact compiled source and predecessor
         if: inputs.target == 'image-gen-owner-photo-pilot'
         run: |
-          docker run --rm --network none --entrypoint apk "$ARTIFACT_IMAGE" info --installed "ffmpeg=8.1.3-r0"
-          for image in "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE"; do
-            docker run --rm --network none --entrypoint sh "$image" -ec \
-              'cd /app && find dist drizzle public -type f ! -path dist/index.cjs -exec sha256sum {} + | sort -k2' > "$RUNNER_TEMP/files-${image##*@}.txt"
-          done
-          cmp "$RUNNER_TEMP/files-${ARTIFACT_BASE_IMAGE##*@}.txt" "$RUNNER_TEMP/files-${ARTIFACT_IMAGE##*@}.txt"
-          test "$(docker image inspect --format '{{json .Config.Cmd}} {{json .Config.Entrypoint}}' "$ARTIFACT_IMAGE")" = "$(docker image inspect --format '{{json .Config.Cmd}} {{json .Config.Entrypoint}}' "$ARTIFACT_BASE_IMAGE")"
+          set -euo pipefail
+          builder_tar="$RUNNER_TEMP/owner-pilot-builder.tar"
+          docker buildx build --platform linux/amd64 --target pilot_dist_evidence \
+            --build-arg "PILOT_BASE_IMAGE=$ARTIFACT_BASE_IMAGE" --build-arg "SOURCE_REVISION=$GITHUB_SHA" \
+            --file "$ARTIFACT_DOCKERFILE" --output "type=tar,dest=$builder_tar" "$ARTIFACT_CONTEXT"
+          bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"
 
       - name: Remove registry credential before attestation
         if: always()
