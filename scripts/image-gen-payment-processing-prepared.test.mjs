@@ -49,10 +49,22 @@ describe.each([
     stage: "settled photo-enabled predecessor",
     config: predecessorConfig,
     exposure: "true",
+    spendCapsDisabled: true,
   },
   {
     stage: "emergency dark rollback",
     config: app.reviewedRollbackConfigs[predecessor.image].path,
+    exposure: "false",
+    spendCapsDisabled: true,
+  },
+  {
+    stage: "previous photo-enabled release",
+    config: "deploy/production/rollback-configs/image-gen-a1f5a73069d1-deploy-35113258520-1.toml",
+    exposure: "true",
+  },
+  {
+    stage: "previous photo-enabled emergency rollback",
+    config: "deploy/production/rollback-configs/image-gen-a1f5a73069d1-emergency-dark.toml",
     exposure: "false",
   },
 ])("image-gen $stage payment processing", ({ config, exposure, spendCapsDisabled }) => {
@@ -147,14 +159,14 @@ it("binds the original Test request and retains the exact photo-enabled predeces
   });
   expect(predecessor).toEqual({
     image:
-      "registry.fly.io/leaderbot-fb-image-gen@sha256:a1f5a73069d1e7429d8b9373ec025a0bad9a3ee0d48aa76aebe391e3f4d4a22c",
-    identity: "deploy-35113258520-1",
-    path: "deploy/production/rollback-configs/image-gen-a1f5a73069d1-deploy-35113258520-1.toml",
-    sha256: "0e1d34112abbd08362361820ba585e89807ebbcce4a5a6700f1eaaa23f09714a",
+      "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
+    identity: "deploy-35133964382-1",
+    path: "deploy/production/rollback-configs/image-gen-10a7607a671d-deploy-35133964382-1.toml",
+    sha256: "8a390649fa99027b8c9e2c071205d819b77a5578d67885e4994a98541db04bc1",
   });
   expect(app.reviewedRollbackConfigs[predecessor.image]).toEqual({
-    path: "deploy/production/rollback-configs/image-gen-a1f5a73069d1-emergency-dark.toml",
-    sha256: "2b55bf77e2f30084da1c6d7e6a20afead565e7a57ff331cb7098f6b03b913c6b",
+    path: "deploy/production/rollback-configs/image-gen-10a7607a671d-emergency-dark.toml",
+    sha256: "b91ea604f11b97357614aad801d2da7be10a0800041facd4627994224a3598f5",
   });
 });
 
@@ -166,8 +178,11 @@ it("keeps photo conversations enabled for the release and exact settled recovery
   );
   expect(desired.MESSENGER_PHOTO_CONVERSATION_ENABLED).toBe("true");
   expect(settled.MESSENGER_PHOTO_CONVERSATION_ENABLED).toBe("true");
-  expect(desired).toEqual({
-    ...settled,
+  expect(desired).toEqual(settled);
+  const previous = readEnvAssignments(path.join(rootDir,
+    "deploy/production/rollback-configs/image-gen-a1f5a73069d1-deploy-35113258520-1.toml"));
+  expect(settled).toEqual({
+    ...previous,
     MESSENGER_GLOBAL_DAILY_SPEND_CAP_USD: "0",
     MESSENGER_GLOBAL_MONTHLY_SPEND_CAP_USD: "0",
     MESSENGER_USER_DAILY_SPEND_CAP_USD: "0",

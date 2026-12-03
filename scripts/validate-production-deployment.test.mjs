@@ -1330,6 +1330,8 @@ describe("production deployment contract", () => {
     const previousOwnerTestPredecessorImage =
       "registry.fly.io/leaderbot-fb-image-gen@sha256:532e974166413faf86917800bbd83831d031ee23c71542bb24d411c5f9e9ea93";
     const settledPredecessorImage =
+      "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a";
+    const previousPhotoPredecessorImage =
       "registry.fly.io/leaderbot-fb-image-gen@sha256:a1f5a73069d1e7429d8b9373ec025a0bad9a3ee0d48aa76aebe391e3f4d4a22c";
     const predecessorImage =
       "registry.fly.io/leaderbot-fb-image-gen@sha256:7165f3bac38c168f3b5d85e3153f7371388eeef7b5477c06f8eff63d9602cb8d";
@@ -1348,11 +1350,20 @@ describe("production deployment contract", () => {
     expect(app.deploymentEnabled).toBe(true);
     expect(app.reviewedArtifactKind).toBe("runtime");
     expect(app.reviewedImage).toBe(
-      "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
+      "registry.fly.io/leaderbot-fb-image-gen@sha256:33dfbe2f2751e63e96d5840c318a31c299a5fc6e3be37908295cd57b84474d50",
     );
     expect(app.reviewedSourceCommit).toBe(
-      "3512e522aacdc5643b1c2824aaa91181bb386fe9",
+      "ac634172cee443de022027fe00578c927e6b8efa",
     );
+    expect(app.reviewedOwnerPhotoPilotMaterials).toEqual({
+      [app.reviewedImage]: {
+        baseCommit: "3512e522aacdc5643b1c2824aaa91181bb386fe9",
+        baseImage: settledPredecessorImage,
+        baseTree: "0c9e1ee5c976acd1e90b2d6e93f7e923582984af",
+        candidateTree: "dd36d950a8e57c44e78a275f6dc6c4fb9494a298",
+        ffmpegVersion: "8.1.4-r0",
+      },
+    });
     expect(app.reviewedImageSchemaPhases).toEqual([
       "0018_credit_checkout_reservation",
     ]);
@@ -1361,6 +1372,7 @@ describe("production deployment contract", () => {
     );
     expect(app.reviewedRollbackImages).toEqual([
       settledPredecessorImage,
+      previousPhotoPredecessorImage,
       predecessorImage,
       previousOwnerTestPredecessorImage,
       previousSchedulerPredecessorImage,
@@ -1371,6 +1383,7 @@ describe("production deployment contract", () => {
     ]);
     expect(app.reviewedRollbackArtifactKinds).toEqual({
       [settledPredecessorImage]: "runtime",
+      [previousPhotoPredecessorImage]: "runtime",
       [predecessorImage]: "runtime",
       [previousOwnerTestPredecessorImage]: "runtime",
       [previousSchedulerPredecessorImage]: "runtime",
@@ -1380,7 +1393,8 @@ describe("production deployment contract", () => {
       [emergencyRollbackImage]: "runtime",
     });
     expect(app.reviewedRollbackSourceCommits).toEqual({
-      [settledPredecessorImage]: "bd67c6f502cda26a16f2282fbe479afeb2a4fcbc",
+      [settledPredecessorImage]: "3512e522aacdc5643b1c2824aaa91181bb386fe9",
+      [previousPhotoPredecessorImage]: "bd67c6f502cda26a16f2282fbe479afeb2a4fcbc",
       [predecessorImage]: "2bebfabd7e005e7dcb87c9a46cf3611c2b2a3dee",
       [previousOwnerTestPredecessorImage]:
         "199a04e3def04a54b0f3cf6c0397da1184fa9694",
@@ -1394,6 +1408,7 @@ describe("production deployment contract", () => {
     });
     expect(app.reviewedRollbackImageSchemaPhases).toEqual({
       [settledPredecessorImage]: ["0018_credit_checkout_reservation"],
+      [previousPhotoPredecessorImage]: ["0018_credit_checkout_reservation"],
       [predecessorImage]: ["0018_credit_checkout_reservation"],
       [previousOwnerTestPredecessorImage]: ["0018_credit_checkout_reservation"],
       [previousSchedulerPredecessorImage]: ["0018_credit_checkout_reservation"],
@@ -1403,13 +1418,17 @@ describe("production deployment contract", () => {
       [emergencyRollbackImage]: ["0018_credit_checkout_reservation"],
     });
     expect(app.reviewedSettledPredecessor).toEqual({
-      identity: "deploy-35113258520-1",
+      identity: "deploy-35133964382-1",
       image: settledPredecessorImage,
-      path: "deploy/production/rollback-configs/image-gen-a1f5a73069d1-deploy-35113258520-1.toml",
+      path: "deploy/production/rollback-configs/image-gen-10a7607a671d-deploy-35133964382-1.toml",
       sha256:
-        "0e1d34112abbd08362361820ba585e89807ebbcce4a5a6700f1eaaa23f09714a",
+        "8a390649fa99027b8c9e2c071205d819b77a5578d67885e4994a98541db04bc1",
     });
     expect(app.reviewedRollbackConfigs[settledPredecessorImage]).toEqual({
+      path: "deploy/production/rollback-configs/image-gen-10a7607a671d-emergency-dark.toml",
+      sha256: "b91ea604f11b97357614aad801d2da7be10a0800041facd4627994224a3598f5",
+    });
+    expect(app.reviewedRollbackConfigs[previousPhotoPredecessorImage]).toEqual({
       path: "deploy/production/rollback-configs/image-gen-a1f5a73069d1-emergency-dark.toml",
       sha256: "2b55bf77e2f30084da1c6d7e6a20afead565e7a57ff331cb7098f6b03b913c6b",
     });
@@ -1440,8 +1459,9 @@ describe("production deployment contract", () => {
         "f0253b74e85b1cefc4e99d537eafa6dfd687167010834066353c2595c94a02db",
     });
     expect(app.reviewedArtifactRepositories).toEqual({
-      [app.reviewedImage]: "Dj-Shortcut/leaderbot-facebook",
       [settledPredecessorImage]: "Dj-Shortcut/leaderbot-facebook",
+      [app.reviewedImage]: "Dj-Shortcut/leaderbot-facebook",
+      [previousPhotoPredecessorImage]: "Dj-Shortcut/leaderbot-facebook",
       [predecessorImage]: "Dj-Shortcut/leaderbot-facebook",
       [previousOwnerTestPredecessorImage]: "Dj-Shortcut/leaderbot-facebook",
       [previousSchedulerPredecessorImage]: "Dj-Shortcut/openclaw-facebook",
