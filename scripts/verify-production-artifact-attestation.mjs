@@ -58,12 +58,14 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
   if (predicateType === PAGE_PREDICATE) {
     if (!pageMaterials || target !== "image-gen" || repository !== REPOSITORY || kind !== "runtime") reject();
     const required = ["baseImage", "baseCommit", "baseTree", "candidateTree", "v2Repository", "v2Commit",
-      "dependenciesPatchSha256", "entryPatchSha256", "clockTestBlob", "ffmpegVersion"];
+      "dependenciesPatchSha256", "entryPatchSha256", "clockTestBlob", "ffmpegVersion", "sourceInputImage", "sourceArchiveSha256", "sourceArchiveBytes", "sourceWorkflowRun"];
     if (!isDeepStrictEqual(Object.keys(pageMaterials).sort(), required.sort()) ||
         pageMaterials.v2Repository !== "Dj-Shortcut/leaderbot-v2" || pageMaterials.ffmpegVersion !== "8.1.4-r0" ||
-        !/^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(pageMaterials.baseImage) ||
+        !["baseImage","sourceInputImage"].every(k => typeof pageMaterials[k] === "string" && /^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(pageMaterials[k])) ||
+        !Number.isSafeInteger(pageMaterials.sourceArchiveBytes) || pageMaterials.sourceArchiveBytes <= 0 ||
+        !Number.isSafeInteger(pageMaterials.sourceWorkflowRun) || pageMaterials.sourceWorkflowRun <= 0 ||
         !["baseCommit","baseTree","candidateTree","v2Commit","clockTestBlob"].every(k => typeof pageMaterials[k] === "string" && /^[a-f0-9]{40}$/.test(pageMaterials[k])) ||
-        !["dependenciesPatchSha256","entryPatchSha256"].every(k => typeof pageMaterials[k] === "string" && /^[a-f0-9]{64}$/.test(pageMaterials[k]))) reject();
+        !["dependenciesPatchSha256","entryPatchSha256","sourceArchiveSha256"].every(k => typeof pageMaterials[k] === "string" && /^[a-f0-9]{64}$/.test(pageMaterials[k]))) reject();
   } else if (predicateType === PILOT_PREDICATE) {
     if (target !== "image-gen" || kind !== "runtime" || repository !== REPOSITORY ||
         !pilotMaterials || pilotMaterials.ffmpegVersion !== "8.1.4-r0" ||

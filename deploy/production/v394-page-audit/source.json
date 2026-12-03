@@ -8,5 +8,9 @@
   "dependenciesPatchSha256": "15aea89435f74bbfb882d3e5c5c86b5ed5493664423239afb1b78a3a2e1626ec",
   "entryPatchSha256": "55645190b8695eb9ba4d25b3951d95add6ba90113068687c21a42851f252202c",
   "clockTestBlob": "ed254a89f94a90bb0f0138f0f8931b59435f7bbe",
-  "ffmpegVersion": "8.1.4-r0"
+  "ffmpegVersion": "8.1.4-r0",
+  "sourceInputImage": "registry.fly.io/leaderbot-fb-image-gen@sha256:da0a4b7a0a1a6d6ca717c3e9dc97c46683fab4e3c17d1a05a1f23bf666dfbaec",
+  "sourceArchiveSha256": "4aa906594fcee91f5e2e8d18c1aa95667ea10a48e79260e18f2380c29b01f13b",
+  "sourceArchiveBytes": 194560,
+  "sourceWorkflowRun": 47161527412
 }

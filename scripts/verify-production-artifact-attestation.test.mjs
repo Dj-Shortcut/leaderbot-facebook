@@ -159,7 +159,7 @@ describe("production artifact attestations after the repository rename", () => {
       .toEqual(["https://slsa.dev/provenance/v1", pagePredicate]);
     state.assertClean();
   });
-  it.each(["baseImage","baseCommit","candidateTree","v2Commit","entryPatchSha256","ffmpegVersion"])("rejects a changed signed %s", key => {
+  it.each(["baseImage","baseCommit","candidateTree","v2Commit","entryPatchSha256","ffmpegVersion","sourceInputImage","sourceArchiveSha256","sourceWorkflowRun"])("rejects a changed signed %s", key => {
     const state = pageFixture(materials => { materials[key] = "changed"; });
     expect(() => state.verify()).toThrow("production_artifact_attestation_rejected");
     state.assertClean();

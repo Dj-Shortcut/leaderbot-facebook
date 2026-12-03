@@ -7,8 +7,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        v2="$GITHUB_WORKSPACE/reviewed-v2"
         out="$RUNNER_TEMP/v394-page-audit"
+        v2="$out/reviewed-v2"
         # Private source snippets can appear in diagnostics. Only a fixed stage
         # name is emitted. Keep full build output off public logs and artifacts.
         umask 077
@@ -16,7 +16,7 @@ runs:
         exec > "$RUNNER_TEMP/private-v394-page-build.log" 2>&1
         stage="source reconstruction"
         trap 'echo "Page audit failed in $stage" >&3' ERR
-        node scripts/prepare-v394-page-audit.mjs "$v2" "$out"
+        node scripts/prepare-v394-page-audit.mjs "$RUNNER_TEMP/v394-page-audit-source.tar" "$out"
         native="$out/base/apps/image-gen"
         candidate="$out/candidate/apps/image-gen"
         stage="v394 dependency audit"
@@ -27,17 +27,36 @@ runs:
         LINT_BASE_REF=HEAD pnpm --dir "$candidate" lint:server:release
         pnpm --dir "$candidate" check
         pnpm --dir "$candidate" test
+        stage="native Redis privacy, quota and replay"
+        redis_image=redis:7-alpine@sha256:ff02b58f971e7d7d156a1267e283fcbbeee91773b6aa36c49dac28ecfe28eadf
+        redis_container="$(docker run --detach --publish 127.0.0.1:6379:6379 "$redis_image")"
+        trap 'docker rm --force "$redis_container" >/dev/null' EXIT
+        for attempt in {1..30}; do
+          if docker exec "$redis_container" redis-cli ping | grep -qx PONG; then break; fi
+          test "$attempt" -lt 30
+          sleep 1
+        done
+        RUN_REDIS_INTEGRATION=1 REDIS_URL=redis://127.0.0.1:6379/14 pnpm --dir "$candidate" exec vitest run --no-file-parallelism \
+          server/messengerStatePrivacy.redis.test.ts server/messengerImageQuotaStore.redis.test.ts \
+          server/messengerGenerationCompletion.redis.test.ts server/messengerGenerationQueue.redis.test.ts \
+          server/webhookIngressPrivacy.redis.test.ts server/webhookReplayProtection.redis.test.ts
         ln -s "$candidate/node_modules" "$native/node_modules"
         # This native v394 build uses only its audited, frozen esbuild toolchain.
         # Avoid installing unrelated Worker development tools from the v2 checkout.
-        node -e 'const fs=require("node:fs"); const declared=require(process.argv[1]).packages["node_modules/esbuild"].version; if(declared!==require(process.argv[2]).version) throw Error("v2 and native esbuild versions differ");' "$v2/package-lock.json" "$candidate/node_modules/esbuild/package.json"
+        node -e 'const declared=require(process.argv[1]).packages["node_modules/esbuild"].version; if(declared!==require(process.argv[2]).version) throw Error("v2 and native esbuild versions differ");' "$v2/package-lock.json" "$candidate/node_modules/esbuild/package.json"
         ln -s "$candidate/node_modules" "$v2/node_modules"
         stage="operator, ingress and compilation"
         (cd "$v2" && node --test test/operator-page-auth.test.mjs test/v394-page-auth.test.mjs)
         (cd "$native" && node --import tsx "$v2/scripts/cutover/v394-page-auth-smoke.mjs")
         node "$v2/scripts/cutover/rehearse-v394-page-auth.mjs" "$out/base"
-        mkdir -p "$out/image"
-        pnpm --dir "$candidate" exec esbuild server/_core/index.ts --platform=node --bundle --format=cjs --external:vite --outfile="$out/image/index.cjs"
-        node "$v2/scripts/cutover/build-fly-bound-proof.mjs" "$out/base" "$out/image/leaderbot-page-audit.mjs" --operator-callback
-        (cd "$out/image" && node --check index.cjs && node --check leaderbot-page-audit.mjs && sha256sum index.cjs leaderbot-page-audit.mjs > SHA256SUMS)
-        echo "Private Page audit checks and both builds passed." >&3
+        stage="full audited distribution"
+        pnpm --dir "$candidate" run build:docker
+        node "$v2/scripts/cutover/build-fly-bound-proof.mjs" "$out/base" "$candidate/dist/leaderbot-page-audit.mjs" --operator-callback
+        mkdir "$out/image"
+        cp -R "$candidate/dist" "$out/image/dist"
+        find "$out/image/dist" -type d -exec chmod 0755 '{}' +
+        find "$out/image/dist" -type f -exec chmod 0644 '{}' +
+        (cd "$out/image/dist" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$out/image/SHA256SUMS")
+        python3 "$GITHUB_WORKSPACE/scripts/check-v394-page-browser.py" "$out/image/dist/public"
+        (cd "$out/image" && sha256sum SHA256SUMS > distribution-SHA256)
+        echo "Private Page audit checks and full distribution passed." >&3

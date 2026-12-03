@@ -11,7 +11,7 @@ Last state reset: **2026-08-27**.
 
 ## Private Page permission audit on v394
 
-- [ ] Build and attest the [v394 Page audit recipe](../../deploy/production/v394-page-audit/README.md) with its private read-only source input. Review and promote the resulting immutable digest separately before opening the owner consent window.
+- [ ] Build and attest the [v394 Page audit recipe](../../deploy/production/v394-page-audit/README.md) from the pinned source-only private registry input. Review and promote the resulting immutable digest separately before opening the owner consent window.
 
 ## Owner-only Cloudflare migration pilot
 

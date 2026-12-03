@@ -72,6 +72,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/validate-production-deployment.mjs --verify-source-ci "$GITHUB_SHA"
 
+      - name: Require the Page audit fixture on the exact protected source
+        if: inputs.target == 'image-gen-v394-page-audit'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/v394-page-audit.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=100" \
+            | jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_sha==$sha and .head_branch=="main" and .event=="push" and .conclusion=="success")' >/dev/null
+
       - name: Validate reviewed repository contract
         run: npm run production:validate
 
@@ -91,20 +99,6 @@ jobs:
           pnpm --dir "$pilot" install --frozen-lockfile
           pnpm --dir "$pilot" check
           pnpm --dir "$pilot" test
-
-      - name: Read the pinned private source within the protected environment
-        if: inputs.target == 'image-gen-v394-page-audit'
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          repository: Dj-Shortcut/leaderbot-v2
-          ref: ca20322a1105b570eaacc7aecb7e4d35241fff8c
-          token: ${{ secrets.LEADERBOT_V2_SOURCE_READ }}
-          path: reviewed-v2
-          persist-credentials: false
-
-      - name: Prove and compile the private v394 Page audit before registry access
-        if: inputs.target == 'image-gen-v394-page-audit'
-        uses: ./.github/actions/build-v394-page-audit
 
       - name: Install exact verified flyctl
         timeout-minutes: 3
@@ -134,6 +128,39 @@ jobs:
           version_output="$("$bin_dir/flyctl" version)"
           [[ "$version_output" =~ ^flyctl\ v0\.4\.85([[:space:]]|$) ]]
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Read only the pinned Page audit source from the private app registry
+        if: inputs.target == 'image-gen-v394-page-audit'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/source-registry.XXXXXX")"
+          container_id=""
+          cleanup() {
+            if [[ -n "$container_id" ]]; then docker rm "$container_id" >/dev/null; fi
+            rm -rf "$DOCKER_CONFIG"
+          }
+          trap cleanup EXIT
+          flyctl auth docker >/dev/null
+          unset FLY_API_TOKEN
+          recipe=deploy/production/v394-page-audit/source.json
+          input="$(jq -er .sourceInputImage "$recipe")"
+          [[ "$input" =~ ^registry\.fly\.io/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$ ]]
+          docker pull "$input" >/dev/null
+          docker image inspect "$input" | jq -e '.[0] | (.RootFS.Layers|length)==1 and
+            (.Config.Entrypoint|length)==0 and (.Config.Cmd|length)==0 and
+            .Config.Labels["io.leaderbot.source-input"]=="v394-page-audit/v1"' >/dev/null
+          container_id="$(docker create "$input" /__never_run)"
+          docker cp "$container_id:/v394-page-audit-source.tar" "$RUNNER_TEMP/v394-page-audit-source.tar"
+          test "$(stat -c %s "$RUNNER_TEMP/v394-page-audit-source.tar")" = "$(jq -er .sourceArchiveBytes "$recipe")"
+          test "$(sha256sum "$RUNNER_TEMP/v394-page-audit-source.tar" | cut -d ' ' -f1)" = "$(jq -er .sourceArchiveSha256 "$recipe")"
+
+      - name: Prove and compile the full Page audit before publishing
+        if: inputs.target == 'image-gen-v394-page-audit'
+        uses: ./.github/actions/build-v394-page-audit
 
       - name: Select immutable build contract
         id: contract
@@ -418,7 +445,15 @@ jobs:
 
       - name: Prove runtime refuses pre-credit schemas and accepts exact 0018
         if: inputs.target == 'image-gen-runtime' || inputs.target == 'image-gen-owner-photo-pilot' || inputs.target == 'image-gen-v394-page-audit'
+        env:
+          TARGET: ${{ inputs.target }}
         run: |
+          if [[ "$TARGET" == image-gen-v394-page-audit ]]; then
+            umask 077
+            exec 3>&2
+            exec > "$RUNNER_TEMP/private-page-schema.log" 2>&1
+            trap 'echo "Page audit runtime schema check failed" >&3' ERR
+          fi
           docker run --rm "$ARTIFACT_IMAGE" timeout -k 1s 1s true
           docker run --rm --entrypoint node "$ARTIFACT_IMAGE" --check /app/dist/index.cjs
           docker run --rm "$ARTIFACT_IMAGE" test -s /app/dist/enable-test-payments.cjs
@@ -584,7 +619,7 @@ jobs:
           cp "$PROVENANCE_BUNDLE" "$output/provenance.json"
           if [[ -n "$AUDIT_BUNDLE" ]]; then
             cp "$AUDIT_BUNDLE" "$output/v394-page-audit.json"
-            cp "$RUNNER_TEMP/v394-page-audit/image/SHA256SUMS" "$output/v394-page-audit-SHA256SUMS"
+            cp "$RUNNER_TEMP/v394-page-audit/image/distribution-SHA256" "$output/v394-page-distribution-SHA256"
           fi
           if [[ -n "$PILOT_BUNDLE" ]]; then
             cp "$PILOT_BUNDLE" "$output/owner-photo-pilot.json"

@@ -4041,7 +4041,7 @@ function validateTrustedArtifactWorkflow(rootDir) {
   if (
     stepsStart < 0 ||
     workflow.slice(0, stepsStart).includes("FLY_API_TOKEN") ||
-    occurrenceCount(workflow, "FLY_API_TOKEN:") !== 3 ||
+    occurrenceCount(workflow, "FLY_API_TOKEN:") !== 4 ||
     workflow.includes("&& secrets.FLY_STORAGE_PROXY_DEPLOY_TOKEN ||")
   ) {
     fail(
@@ -4055,6 +4055,8 @@ function validateTrustedArtifactWorkflow(rootDir) {
     ["https://leaderbot.live/attestations/owner-photo-pilot/v1", "must attest the pilot's exact source materials"],
     ['node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE"', "must authenticate the pilot predecessor"],
     ['bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"', "must compare the assembled pilot with its builder and reviewed predecessor"],
+    ['container_id="$(docker create "$input" /__never_run)"', "must extract Page audit sources without running the input image"],
+    ['unset FLY_API_TOKEN', "must clear the read credential before inspecting source inputs"],
     ["image-gen-v394-page-audit", "must offer the isolated Page audit build"],
     ["https://leaderbot.live/attestations/v394-page-audit/v1", "must attest the Page audit source materials"],
     ['bash scripts/check-v394-page-audit-image.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$ARTIFACT_CONTEXT"', "must verify the published Page audit distribution"],
