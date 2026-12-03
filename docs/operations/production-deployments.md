@@ -616,8 +616,13 @@ cases. Do not infer database cleanup from token expiry or cancellation alone.
 
 Create a second environment named `production-inspection`, limited to protected
 `main`, with no reviewer or wait timer and with administrator bypass disabled.
-It contains only `FLY_PRODUCTION_READONLY_TOKEN`, an expiring Fly organization
-read-only token. The early safety gate may use it only for metadata-only config,
+Its default inspection credential is `FLY_PRODUCTION_READONLY_TOKEN`, an
+expiring Fly organization read-only token. For an image-gen release, set
+`image_gen_only_inspection=true` to require `FLY_IMAGE_GEN_READONLY_TOKEN`
+from this environment. Provision that optional credential as a read-only
+derivative of a token restricted to `leaderbot-fb-image-gen`. The chosen
+credential must exist for preflight to proceed. The early safety gate may
+use it only for metadata-only config,
 release, image, Machine, and scale reads. It must never use logs, SSH, volumes,
 secrets, or customer-content paths. This gate runs before a queued production
 approval can block an older recovery.
