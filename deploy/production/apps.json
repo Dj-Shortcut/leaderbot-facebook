@@ -94,9 +94,9 @@
       "sourceDeployEnabled": false,
       "sourceDeployBlockReason": "Production deploys require an immutable image built from reviewed source and recorded in this manifest before rollout.",
       "trustedBuilderWorkflow": ".github/workflows/build-production-artifacts.yml",
-      "reviewedImage": "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
+      "reviewedImage": "registry.fly.io/leaderbot-fb-image-gen@sha256:33dfbe2f2751e63e96d5840c318a31c299a5fc6e3be37908295cd57b84474d50",
       "reviewedArtifactKind": "runtime",
-      "reviewedSourceCommit": "3512e522aacdc5643b1c2824aaa91181bb386fe9",
+      "reviewedSourceCommit": "ac634172cee443de022027fe00578c927e6b8efa",
       "reviewedArtifactRepositories": {
         "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a": "Dj-Shortcut/leaderbot-facebook",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:a1f5a73069d1e7429d8b9373ec025a0bad9a3ee0d48aa76aebe391e3f4d4a22c": "Dj-Shortcut/leaderbot-facebook",
@@ -106,15 +106,17 @@
         "registry.fly.io/leaderbot-fb-image-gen@sha256:4b211aa3d68a7599bd3f18f4d166b9223f442332ff02528a99daa180b7d9afbd": "Dj-Shortcut/openclaw-facebook",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:b1f3996faff2406eba3383465974895dc2dcbacd6432f5ab1591cb1e76be4bdf": "Dj-Shortcut/openclaw-facebook",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:c04c742f56de06cddb72907ca0bdc989200babd0ea7dcb73b318bf96a327b548": "Dj-Shortcut/openclaw-facebook",
-        "registry.fly.io/leaderbot-fb-image-gen@sha256:f2fa9d60e1fca02c09cb2764981a7134e908f2e33f127eb0e54e77030b4a7a4b": "Dj-Shortcut/openclaw-facebook"
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:f2fa9d60e1fca02c09cb2764981a7134e908f2e33f127eb0e54e77030b4a7a4b": "Dj-Shortcut/openclaw-facebook",
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:33dfbe2f2751e63e96d5840c318a31c299a5fc6e3be37908295cd57b84474d50": "Dj-Shortcut/leaderbot-facebook"
       },
       "reviewedSettledPredecessor": {
-        "identity": "deploy-35113258520-1",
-        "image": "registry.fly.io/leaderbot-fb-image-gen@sha256:a1f5a73069d1e7429d8b9373ec025a0bad9a3ee0d48aa76aebe391e3f4d4a22c",
-        "path": "deploy/production/rollback-configs/image-gen-a1f5a73069d1-deploy-35113258520-1.toml",
-        "sha256": "0e1d34112abbd08362361820ba585e89807ebbcce4a5a6700f1eaaa23f09714a"
+        "identity": "deploy-35133964382-1",
+        "image": "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
+        "path": "deploy/production/rollback-configs/image-gen-10a7607a671d-deploy-35133964382-1.toml",
+        "sha256": "8a390649fa99027b8c9e2c071205d819b77a5578d67885e4994a98541db04bc1"
       },
       "reviewedRollbackImages": [
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:a1f5a73069d1e7429d8b9373ec025a0bad9a3ee0d48aa76aebe391e3f4d4a22c",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:7165f3bac38c168f3b5d85e3153f7371388eeef7b5477c06f8eff63d9602cb8d",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:532e974166413faf86917800bbd83831d031ee23c71542bb24d411c5f9e9ea93",
@@ -156,6 +158,10 @@
         "registry.fly.io/leaderbot-fb-image-gen@sha256:e0b82c21ceca12130a892afd01b90cf83fcb3b7a42a2721a9c424a76f1d6f1cf": {
           "path": "deploy/production/rollback-configs/image-gen-e0b82c21ceca-emergency-dark.toml",
           "sha256": "f0253b74e85b1cefc4e99d537eafa6dfd687167010834066353c2595c94a02db"
+        },
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a": {
+          "path": "deploy/production/rollback-configs/image-gen-10a7607a671d-emergency-dark.toml",
+          "sha256": "b91ea604f11b97357614aad801d2da7be10a0800041facd4627994224a3598f5"
         }
       },
       "reviewedRollbackArtifactKinds": {
@@ -166,7 +172,8 @@
         "registry.fly.io/leaderbot-fb-image-gen@sha256:f2fa9d60e1fca02c09cb2764981a7134e908f2e33f127eb0e54e77030b4a7a4b": "runtime",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:b1f3996faff2406eba3383465974895dc2dcbacd6432f5ab1591cb1e76be4bdf": "runtime",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:4b211aa3d68a7599bd3f18f4d166b9223f442332ff02528a99daa180b7d9afbd": "runtime",
-        "registry.fly.io/leaderbot-fb-image-gen@sha256:e0b82c21ceca12130a892afd01b90cf83fcb3b7a42a2721a9c424a76f1d6f1cf": "runtime"
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:e0b82c21ceca12130a892afd01b90cf83fcb3b7a42a2721a9c424a76f1d6f1cf": "runtime",
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a": "runtime"
       },
       "reviewedRollbackSourceCommits": {
         "registry.fly.io/leaderbot-fb-image-gen@sha256:a1f5a73069d1e7429d8b9373ec025a0bad9a3ee0d48aa76aebe391e3f4d4a22c": "bd67c6f502cda26a16f2282fbe479afeb2a4fcbc",
@@ -176,7 +183,8 @@
         "registry.fly.io/leaderbot-fb-image-gen@sha256:f2fa9d60e1fca02c09cb2764981a7134e908f2e33f127eb0e54e77030b4a7a4b": "b9caea7951b44d1f97bbd1bc742c25aca68264e9",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:b1f3996faff2406eba3383465974895dc2dcbacd6432f5ab1591cb1e76be4bdf": "df8d5d840272e05934916797cf84e802b0fdae42",
         "registry.fly.io/leaderbot-fb-image-gen@sha256:4b211aa3d68a7599bd3f18f4d166b9223f442332ff02528a99daa180b7d9afbd": "afb6c8cd48e7e795ee05eba0283d2ba165d15881",
-        "registry.fly.io/leaderbot-fb-image-gen@sha256:e0b82c21ceca12130a892afd01b90cf83fcb3b7a42a2721a9c424a76f1d6f1cf": "f139c0c688369b605528975481eb2f0fa4626417"
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:e0b82c21ceca12130a892afd01b90cf83fcb3b7a42a2721a9c424a76f1d6f1cf": "f139c0c688369b605528975481eb2f0fa4626417",
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a": "3512e522aacdc5643b1c2824aaa91181bb386fe9"
       },
       "databaseSchemaPhase": "0018_credit_checkout_reservation",
       "creditTestActivation": {
@@ -234,6 +242,9 @@
         ],
         "registry.fly.io/leaderbot-fb-image-gen@sha256:e0b82c21ceca12130a892afd01b90cf83fcb3b7a42a2721a9c424a76f1d6f1cf": [
           "0018_credit_checkout_reservation"
+        ],
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a": [
+          "0018_credit_checkout_reservation"
         ]
       },
       "generationQueueWriteVersion": "v1",
@@ -256,6 +267,15 @@
           "cpuKind": "shared",
           "cpus": 1,
           "memoryMb": 256
+        }
+      },
+      "reviewedOwnerPhotoPilotMaterials": {
+        "registry.fly.io/leaderbot-fb-image-gen@sha256:33dfbe2f2751e63e96d5840c318a31c299a5fc6e3be37908295cd57b84474d50": {
+          "baseCommit": "3512e522aacdc5643b1c2824aaa91181bb386fe9",
+          "baseImage": "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
+          "baseTree": "0c9e1ee5c976acd1e90b2d6e93f7e923582984af",
+          "candidateTree": "dd36d950a8e57c44e78a275f6dc6c4fb9494a298",
+          "ffmpegVersion": "8.1.4-r0"
         }
       }
     },
