@@ -391,6 +391,8 @@ jobs:
     # Includes enough headroom for the full bounded rollback after a late failure.
     timeout-minutes: 150
     environment: production
+    outputs:
+      no_fly_start: ${{ steps.page_window_refusal.outputs.no_fly_start }}
     steps:
       - name: Checkout
         timeout-minutes: 3
@@ -737,6 +739,7 @@ jobs:
         run: node scripts/image-gen-credit-test-proof.mjs consume
 
       - name: Check the reviewed consent window before deployment
+        id: consent_window
         env:
           FLY_IMAGE_GEN_REVIEWED_IMAGE: ${{ inputs.rollback_image }}
         run: |
@@ -764,6 +767,11 @@ jobs:
           else
             npm run deploy:image-gen -- "${args[@]}"
           fi
+
+      - name: Confirm Page window refusal before Fly started
+        id: page_window_refusal
+        if: failure() && ((steps.consent_window.outcome == 'failure' && steps.deploy.outcome == 'skipped') || (steps.deploy.outcome == 'failure' && steps.deploy.outputs.window_rejected == 'true'))
+        run: echo "no_fly_start=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify deployed image-gen drift
         timeout-minutes: 5
@@ -1421,6 +1429,7 @@ jobs:
       contents: read
     steps:
       - name: Dispatch exact protected recovery
+        if: always() && needs.deploy-image-gen.outputs.no_fly_start != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_RUN_ID: ${{ github.run_id }}

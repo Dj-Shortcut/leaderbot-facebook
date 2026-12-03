@@ -5581,6 +5581,58 @@ describe("production deployment contract", () => {
     );
   });
 
+  it("skips the image-gen queue dispatch only for the explicit pre-start refusal output", () => {
+    const yaml = fs.readFileSync(path.join(repoRoot, ".github/workflows/deploy-production.yml"), "utf8");
+    const deploy = yaml.split("\n  deploy-image-gen:\n")[1].split(/^  \S.*:\s*$/m)[0];
+    const name = "Confirm Page window refusal before Fly started";
+    const markers = deploy.split(`      - name: ${name}\n`);
+    expect(markers).toHaveLength(2);
+    expect(markers[0]).toContain("\n        id: consent_window\n");
+    expect(markers[0]).toContain("\n        id: deploy\n");
+    expect(markers[0]).toContain("no_fly_start: ${{ steps.page_window_refusal.outputs.no_fly_start }}");
+    expect(markers[1].split("\n      - name:")[0].trim()).toBe([
+      "id: page_window_refusal",
+      "        if: failure() && ((steps.consent_window.outcome == 'failure' && steps.deploy.outcome == 'skipped') || (steps.deploy.outcome == 'failure' && steps.deploy.outputs.window_rejected == 'true'))",
+      '        run: echo "no_fly_start=true" >> "$GITHUB_OUTPUT"',
+    ].join("\n"));
+    const queue = yaml.split("\n  queue-recovery-image-gen:\n")[1].split(/^  \S.*:\s*$/m)[0];
+    expect(queue).toContain("- name: Dispatch exact protected recovery\n        if: always() && needs.deploy-image-gen.outputs.no_fly_start != 'true'\n");
+  });
+
+  it("recovers on completion unless the actual Page refusal or a real previous dispatch succeeded", () => {
+    const yaml = fs.readFileSync(path.join(repoRoot, ".github/workflows/recover-completed-production-deployment.yml"), "utf8");
+    // Start just after the attempt-scoped jobs read. Exercise both real jq predicates and their shell decisions.
+    const decision = yaml.split('attempts/$SOURCE_RUN_ATTEMPT/jobs?per_page=100")"\n')[1]
+      .split("\n  dispatch-recovery:")[0];
+    const marker = (conclusion) => ({ name: "Confirm Page window refusal before Fly started", conclusion });
+    const deploy = (...steps) => ({ name: "Deploy image-gen", steps });
+    const dispatched = (conclusion) => ({ name: "Dispatch exact protected recovery", conclusion });
+    const queue = (...steps) => ({ name: "Queue exact image-gen recovery after failed deploy", conclusion: "success", steps });
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "leaderbot-recovery-output-"));
+    tempDirs.push(outDir);
+    const output = path.join(outDir, "github-output");
+    function recoveryNeeded(jobs, target = "image-gen") {
+      fs.writeFileSync(output, "");
+      execFileSync("bash", ["-euo", "pipefail", "-c", decision], {
+        env: { PATH: process.env.PATH, jobs: JSON.stringify({ jobs }), target,
+          SOURCE_RUN_ID: "123", SOURCE_RUN_ATTEMPT: "1", GITHUB_OUTPUT: output },
+      });
+      return fs.readFileSync(output, "utf8").split("\n").filter(line => line.startsWith("needed="));
+    }
+    expect(recoveryNeeded([deploy(marker("success"))])).toEqual(["needed=false"]);
+    expect(recoveryNeeded([deploy(), queue(dispatched("success"))])).toEqual(["needed=false"]);
+    for (const jobs of [
+      [], [deploy()], [deploy(marker("failure"))], [deploy(marker("cancelled"))], [deploy(marker("skipped"))],
+      [deploy(marker("success"), marker("success"))], [deploy(marker("success")), deploy()],
+      [{ name: "Other job", steps: [marker("success")] }],
+      [deploy({ name: "Similar refusal", conclusion: "success" })],
+      [deploy(), queue()], [deploy(marker("cancelled")), queue(dispatched("skipped"))],
+      [deploy(), queue(dispatched("failure"))], [deploy(), queue(dispatched("cancelled"))],
+      [deploy(), queue(dispatched("success"), dispatched("success"))],
+    ]) expect(recoveryNeeded(jobs), JSON.stringify(jobs)).toEqual(["needed=true"]);
+    expect(recoveryNeeded([deploy(marker("success"))], "gateway")).toEqual(["needed=true"]);
+  });
+
   it("requires completion recovery when the parent dispatcher disappears", () => {
     const root = createRepositoryFixture();
     fs.unlinkSync(
