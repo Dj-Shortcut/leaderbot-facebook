@@ -9,6 +9,10 @@ Last reviewed: **2026-09-16** (fresh Test checkout and one eight-credit grant
 verified; photo assistant and paid-image repair deployed; old-output recovery pending).
 Last state reset: **2026-08-27**.
 
+## Private Page permission audit on v394
+
+- [ ] Build and attest the [v394 Page audit recipe](../../deploy/production/v394-page-audit/README.md) from the pinned source-only private registry input. Review and promote the resulting immutable digest separately before opening the owner consent window.
+
 ## Owner-only Cloudflare migration pilot
 
 - [ ] Review the [isolated source and build recipe](../../deploy/production/owner-photo-pilot/README.md), clear its own dependency audit, and verify the staging receiver before entering the protected build and separate promotion. The synthetic photo and quote pilot remains unactivated.

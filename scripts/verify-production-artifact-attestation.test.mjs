@@ -134,6 +134,44 @@ describe("production artifact attestations after the repository rename", () => {
       },
     });
   }
+  const pagePredicate = "https://leaderbot.live/attestations/v394-page-audit/v1";
+  const pageMaterials = JSON.parse(fs.readFileSync(new URL("../deploy/production/v394-page-audit/source.json", import.meta.url)));
+  function pageFixture(changeSigned, changeApp) {
+    return fixture({
+      repository: CURRENT,
+      mutateApp(app) {
+        app.reviewedPageAuditMaterials = { [IMAGE]: { ...pageMaterials } };
+        changeApp?.(app);
+      },
+      mutateResult(result) {
+        const { statement } = result.verificationResult;
+        if (statement.predicateType === pagePredicate) {
+          statement.predicate = { ...pageMaterials };
+          changeSigned?.(statement.predicate);
+        }
+      },
+    });
+  }
+  it("requires signed v394, v2 source, maintenance and distribution materials for the Page audit", () => {
+    const state = pageFixture();
+    expect(state.verify()).toHaveLength(1);
+    expect(state.run.mock.calls.filter(([,args]) => args[1] === "verify").map(([,args]) => args[args.indexOf("--predicate-type")+1]))
+      .toEqual(["https://slsa.dev/provenance/v1", pagePredicate]);
+    state.assertClean();
+  });
+  it.each(["baseImage","baseCommit","candidateTree","v2Commit","entryPatchSha256","ffmpegVersion","sourceInputImage","sourceArchiveSha256","sourceWorkflowRun"])("rejects a changed signed %s", key => {
+    const state = pageFixture(materials => { materials[key] = "changed"; });
+    expect(() => state.verify()).toThrow("production_artifact_attestation_rejected");
+    state.assertClean();
+  });
+  it("rejects incomplete or conflicting Page audit policy", () => {
+    for (const change of [app => { delete app.reviewedPageAuditMaterials[IMAGE].entryPatchSha256; },
+      app => { app.reviewedOwnerPhotoPilotMaterials = { [IMAGE]: pilot }; }]) {
+      const state = pageFixture(undefined, change);
+      expect(() => state.verify()).toThrow("production_artifact_attestation_rejected");
+      state.assertClean();
+    }
+  });
   it("verifies the primary provenance and a second signed pilot tree", () => {
     const state = pilotFixture();
     expect(state.verify()).toHaveLength(1);

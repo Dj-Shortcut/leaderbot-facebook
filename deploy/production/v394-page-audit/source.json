@@ -1,0 +1,16 @@
+{
+  "baseImage": "registry.fly.io/leaderbot-fb-image-gen@sha256:10a7607a671d564d3e56100a8e2a3d28936621f3ffd4788c0547ec32c866502a",
+  "baseCommit": "3512e522aacdc5643b1c2824aaa91181bb386fe9",
+  "baseTree": "0c9e1ee5c976acd1e90b2d6e93f7e923582984af",
+  "candidateTree": "a6825d2a914e34119cb23de32a355ad812372d54",
+  "v2Repository": "Dj-Shortcut/leaderbot-v2",
+  "v2Commit": "ca20322a1105b570eaacc7aecb7e4d35241fff8c",
+  "dependenciesPatchSha256": "15aea89435f74bbfb882d3e5c5c86b5ed5493664423239afb1b78a3a2e1626ec",
+  "entryPatchSha256": "55645190b8695eb9ba4d25b3951d95add6ba90113068687c21a42851f252202c",
+  "clockTestBlob": "ed254a89f94a90bb0f0138f0f8931b59435f7bbe",
+  "ffmpegVersion": "8.1.4-r0",
+  "sourceInputImage": "registry.fly.io/leaderbot-fb-image-gen@sha256:da0a4b7a0a1a6d6ca717c3e9dc97c46683fab4e3c17d1a05a1f23bf666dfbaec",
+  "sourceArchiveSha256": "4aa906594fcee91f5e2e8d18c1aa95667ea10a48e79260e18f2380c29b01f13b",
+  "sourceArchiveBytes": 194560,
+  "sourceWorkflowRun": 47161527412
+}

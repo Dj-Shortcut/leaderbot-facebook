@@ -1,0 +1,119 @@
+name: Private Page audit release recipe
+on:
+  pull_request:
+    paths:
+      - '.github/actions/build-v394-page-audit/**'
+      - '.github/workflows/v394-page-audit.yml'
+      - '.github/workflows/build-production-artifacts.yml'
+      - 'deploy/production/v394-page-audit/**'
+      - 'scripts/prepare-v394-page-audit.mjs'
+      - 'scripts/check-v394-page-audit-image.sh'
+      - 'scripts/check-v394-page-browser.py'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    name: Verify the v394 Page audit release recipe
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the pinned base and audited patch inputs
+        run: |
+          set -euo pipefail
+          recipe=deploy/production/v394-page-audit/source.json
+          base="$(jq -er .baseCommit "$recipe")"
+          test "$(git rev-parse "$base:apps/image-gen")" = "$(jq -er .baseTree "$recipe")"
+          test "$(sha256sum deploy/production/owner-photo-pilot/dependencies.patch | cut -d ' ' -f1)" = "$(jq -er .dependenciesPatchSha256 "$recipe")"
+          test "$(git cat-file -t "$(jq -er .clockTestBlob "$recipe")")" = blob
+      - name: Verify the browser entry assets on a local HTML fixture
+        run: |
+          set -euo pipefail
+          public="$RUNNER_TEMP/page-browser-fixture"
+          mkdir -p "$public/assets"
+          cat > "$public/index.html" <<'HTML'
+          <!doctype html><html><head>
+          <script type="module" src="/assets/index-A3_b.js"></script>
+          <link rel="modulepreload" href="/assets/preload_1-b.js">
+          <link rel="stylesheet" href="/assets/styles-3_B.css">
+          </head></html>
+          HTML
+          printf 'export {}' > "$public/assets/index-A3_b.js"
+          printf 'export {}' > "$public/assets/preload_1-b.js"
+          printf 'body{}' > "$public/assets/styles-3_B.css"
+          python3 scripts/check-v394-page-browser.py "$public"
+          rm "$public/assets/preload_1-b.js"
+          if python3 scripts/check-v394-page-browser.py "$public"; then exit 1; fi
+      - name: Prove the full distribution and isolated runtime changes on local fixture images
+        run: |
+          set -euo pipefail
+          umask 022
+          mkdir -p "$RUNNER_TEMP/page-fixture"
+          cd "$RUNNER_TEMP/page-fixture"
+          docker buildx build --platform linux/amd64 --load --tag audit-fixture-base - <<'DOCKER'
+          FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43
+          WORKDIR /app
+          RUN mkdir -p dist/client/assets && echo 'void 0' > dist/index.cjs && \
+              echo 'void 1' > dist/client/assets/app.js && touch dist/client/assets/obsolete.js && \
+              echo 'must persist' > preserved.txt
+          DOCKER
+          mkdir -p inputs/dist/client/assets inputs/dist/empty
+          echo 'void 1' > inputs/dist/index.cjs
+          echo 'void 2' > inputs/dist/client/assets/app.js
+          echo 'export const fixture=true' > inputs/dist/leaderbot-page-audit.mjs
+          recipe="$GITHUB_WORKSPACE/deploy/production/v394-page-audit/Dockerfile"
+          check="$GITHUB_WORKSPACE/scripts/check-v394-page-audit-image.sh"
+          build() {
+            docker buildx build --platform linux/amd64 --load --build-arg AUDIT_BASE_IMAGE=audit-fixture-base \
+              --build-arg "SOURCE_REVISION=$GITHUB_SHA" --tag "$1" --file "$2" inputs >/dev/null
+          }
+          check_image() { bash "$check" audit-fixture-base "$1" "$GITHUB_SHA" inputs; }
+          reject() {
+            if check_image "$1" > result 2>&1; then echo 'A negative fixture was accepted'; exit 1; fi
+            test "$(wc -l < result)" -eq 1
+            grep -Fxq "Page audit image check failed: $2 (1)" result
+          }
+          build audit-fixture "$recipe"
+          check_image audit-fixture > result
+          tail -n 1 result | grep -Fxq 'Page audit image check passed.'
+          sed '$d' result > diff.jsonl
+          changed=$(printf %s 'client/assets/app.js' | sha256sum | cut -d ' ' -f1)
+          removed=$(printf %s 'client/assets/obsolete.js' | sha256sum | cut -d ' ' -f1)
+          jq -se --arg changed "$changed" --arg removed "$removed" '
+            all(.[]; keys == ["after","before","path_sha256"] and (.path_sha256|test("^[a-f0-9]{64}$"))) and
+            any(.[]; .path_sha256==$changed and .before=="file" and .after=="file") and
+            any(.[]; .path_sha256==$removed and .before=="file" and .after=="absent")' diff.jsonl >/dev/null
+
+          gate='full distribution and preserved application paths'
+          echo 'void 3' > inputs/dist/client/assets/app.js
+          reject audit-fixture "$gate"
+          echo 'void 2' > inputs/dist/client/assets/app.js
+          mv inputs/dist/client/assets/app.js saved.js
+          reject audit-fixture "$gate"
+          ln -s ../../../saved.js inputs/dist/client/assets/app.js
+          reject audit-fixture "$gate"
+          rm inputs/dist/client/assets/app.js
+          mv saved.js inputs/dist/client/assets/app.js
+          touch inputs/dist/client/assets/extra.js
+          reject audit-fixture "$gate"
+          rm inputs/dist/client/assets/extra.js
+
+          sed 's@^RUN rm -rf /app/dist$@& \&\& touch /outside-approved-tree@' "$recipe" > bad.Dockerfile
+          build audit-fixture-outside bad.Dockerfile
+          reject audit-fixture-outside 'application layer paths'
+          cp "$recipe" config.Dockerfile
+          echo 'CMD ["false"]' >> config.Dockerfile
+          build audit-fixture-command config.Dockerfile
+          reject audit-fixture-command 'image configuration and ancestry'
+          chmod 0777 inputs/dist/client/assets/app.js
+          build audit-fixture-mode "$recipe"
+          reject audit-fixture-mode "$gate"
+          chmod 0644 inputs/dist/client/assets/app.js
+          echo 'const PRIVATE_SYNTAX_SENTINEL =' > inputs/dist/leaderbot-page-audit.mjs
+          build audit-fixture-syntax "$recipe"
+          reject audit-fixture-syntax 'installed ffmpeg and JavaScript syntax'

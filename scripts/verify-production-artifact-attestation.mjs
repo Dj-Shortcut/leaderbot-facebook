@@ -17,6 +17,7 @@ const OWNER_ID = "78924184";
 const WORKFLOW = ".github/workflows/build-production-artifacts.yml";
 const SOURCE_REF = "refs/heads/main";
 const PILOT_PREDICATE = "https://leaderbot.live/attestations/owner-photo-pilot/v1";
+const PAGE_PREDICATE = "https://leaderbot.live/attestations/v394-page-audit/v1";
 const SLSA_PREDICATE = "https://slsa.dev/provenance/v1";
 const BRIDGE_PREDICATE = "https://leaderbot.live/attestations/migration-bridge/v1";
 const reject = () => {
@@ -52,7 +53,20 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
   if (![REPOSITORY, HISTORICAL_REPOSITORY].includes(repository)) reject();
   const predicateType = options.predicateType ?? SLSA_PREDICATE;
   const pilotMaterials = app.reviewedOwnerPhotoPilotMaterials?.[image];
-  if (predicateType === PILOT_PREDICATE) {
+  const pageMaterials = app.reviewedPageAuditMaterials?.[image];
+  if (pilotMaterials && pageMaterials) reject();
+  if (predicateType === PAGE_PREDICATE) {
+    if (!pageMaterials || target !== "image-gen" || repository !== REPOSITORY || kind !== "runtime") reject();
+    const required = ["baseImage", "baseCommit", "baseTree", "candidateTree", "v2Repository", "v2Commit",
+      "dependenciesPatchSha256", "entryPatchSha256", "clockTestBlob", "ffmpegVersion", "sourceInputImage", "sourceArchiveSha256", "sourceArchiveBytes", "sourceWorkflowRun"];
+    if (!isDeepStrictEqual(Object.keys(pageMaterials).sort(), required.sort()) ||
+        pageMaterials.v2Repository !== "Dj-Shortcut/leaderbot-v2" || pageMaterials.ffmpegVersion !== "8.1.4-r0" ||
+        !["baseImage","sourceInputImage"].every(k => typeof pageMaterials[k] === "string" && /^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(pageMaterials[k])) ||
+        !Number.isSafeInteger(pageMaterials.sourceArchiveBytes) || pageMaterials.sourceArchiveBytes <= 0 ||
+        !Number.isSafeInteger(pageMaterials.sourceWorkflowRun) || pageMaterials.sourceWorkflowRun <= 0 ||
+        !["baseCommit","baseTree","candidateTree","v2Commit","clockTestBlob"].every(k => typeof pageMaterials[k] === "string" && /^[a-f0-9]{40}$/.test(pageMaterials[k])) ||
+        !["dependenciesPatchSha256","entryPatchSha256","sourceArchiveSha256"].every(k => typeof pageMaterials[k] === "string" && /^[a-f0-9]{64}$/.test(pageMaterials[k]))) reject();
+  } else if (predicateType === PILOT_PREDICATE) {
     if (target !== "image-gen" || kind !== "runtime" || repository !== REPOSITORY ||
         !pilotMaterials || pilotMaterials.ffmpegVersion !== "8.1.4-r0" ||
         !/^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(pilotMaterials.baseImage) ||
@@ -69,6 +83,7 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
     repository,
     predicateType,
     pilotMaterials,
+    pageMaterials,
     workflow: `https://github.com/${repository}/${WORKFLOW}@${SOURCE_REF}`,
   };
 }
@@ -93,6 +108,7 @@ export function validateVerifiedAttestations(results, policy) {
       certificate.buildSignerDigest !== policy.sourceCommit ||
       verified.statement?.predicateType !== policy.predicateType ||
       (policy.predicateType === PILOT_PREDICATE && !isDeepStrictEqual(verified.statement.predicate, policy.pilotMaterials)) ||
+      (policy.predicateType === PAGE_PREDICATE && !isDeepStrictEqual(verified.statement.predicate, policy.pageMaterials)) ||
       !Array.isArray(verified.statement?.subject) ||
       !verified.statement.subject.some(
         (subject) => subject?.digest?.sha256 === policy.image.split("@sha256:")[1],
@@ -144,6 +160,9 @@ export function verifyProductionArtifactAttestation(target, image, options = {})
     const results = validateVerifiedAttestations(JSON.parse(output), policy);
     if (policy.predicateType === SLSA_PREDICATE && policy.pilotMaterials) {
       verifyProductionArtifactAttestation(target, image, { ...options, predicateType: PILOT_PREDICATE });
+    }
+    if (policy.predicateType === SLSA_PREDICATE && policy.pageMaterials) {
+      verifyProductionArtifactAttestation(target, image, { ...options, predicateType: PAGE_PREDICATE });
     }
     return results;
   } catch {

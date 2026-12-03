@@ -10,7 +10,10 @@ const current = JSON.parse(readFileSync(path.join(root,"deploy/production/apps.j
 const target = process.argv[2] && path.resolve(process.argv[2]);
 if (!target || process.argv.length !== 3 || existsSync(target))
   throw new Error("Provide one new, empty destination path that does not exist.");
-if (current.reviewedSourceCommit !== policy.baseCommit || current.reviewedImage !== policy.baseImage)
+const reviewedBase = current.reviewedSourceCommit === policy.baseCommit && current.reviewedImage === policy.baseImage;
+const settledBase = current.reviewedSettledPredecessor?.image === policy.baseImage &&
+  current.reviewedRollbackSourceCommits?.[policy.baseImage] === policy.baseCommit;
+if (!reviewedBase && !settledBase)
   throw new Error("The project no longer reviews this exact production predecessor.");
 
 function git(cwd, ...args) {
