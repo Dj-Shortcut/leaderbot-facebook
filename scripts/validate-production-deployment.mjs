@@ -609,6 +609,12 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
   }
   for (const [workflowPath, workflow] of allWorkflowSources) {
     if (
+      workflowPath !== PRODUCTION_WORKFLOW_PATH &&
+      workflow.includes("FLY_IMAGE_GEN_READONLY_TOKEN")
+    ) {
+      fail("The image-gen read-only token may appear only in the protected deployment preflight");
+    }
+    if (
       workflow.includes("setup-flyctl") ||
       referencesForbiddenFlyApiUrl(workflow)
     ) {
@@ -2865,6 +2871,27 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
     workflow,
     "Preflight settled production baseline before approval",
   );
+  const scopedInspectionGuard = namedWorkflowStepBodies(
+    validateJob ?? "",
+    "Reject image-gen-only inspection for other targets",
+  );
+  if (
+    !workflow.includes(
+      "      image_gen_only_inspection:\n        description: Require the dedicated read-only image-gen token for preflight\n        type: boolean\n        default: false",
+    ) ||
+    scopedInspectionGuard.length !== 1 ||
+    !scopedInspectionGuard[0].trimEnd().endsWith(
+      "        if: inputs.image_gen_only_inspection && inputs.target != 'image-gen'\n        run: exit 1",
+    ) ||
+    validateJob.indexOf(scopedInspectionGuard[0]) >= targetGateIndex ||
+    !readonlyPreflightStep?.includes(
+      "FLY_API_TOKEN: ${{ secrets[(inputs.target == 'image-gen' && inputs.image_gen_only_inspection && 'FLY_IMAGE_GEN_READONLY_TOKEN') || 'FLY_PRODUCTION_READONLY_TOKEN'] }}",
+    ) ||
+    !readonlyPreflightStep.includes('run: |\n          test -n "$FLY_API_TOKEN"\n') ||
+    occurrenceCount(workflow, "FLY_IMAGE_GEN_READONLY_TOKEN") !== 1
+  ) {
+    fail("Image-gen-only inspection must explicitly select its dedicated read-only token and fail closed before preflight");
+  }
   if (
     !validateJob ||
     !validateJob.includes("environment: production-inspection") ||
@@ -2873,9 +2900,6 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
     readonlyPreflightIndex <= readonlySetupIndex ||
     setupNodeIndex <= readonlyPreflightIndex ||
     dependencyInstallIndex <= readonlyPreflightIndex ||
-    !readonlyPreflightStep?.includes(
-      "FLY_API_TOKEN: ${{ secrets.FLY_PRODUCTION_READONLY_TOKEN }}",
-    ) ||
     !readonlyPreflightStep.includes("GITHUB_TOKEN: ${{ github.token }}") ||
     !readonlyPreflightStep.includes('--settled-live "$TARGET"') ||
     !readonlyPreflightStep.includes(

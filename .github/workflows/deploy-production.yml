@@ -16,6 +16,10 @@ on:
         description: Exact reviewed immutable digest required for every production target
         required: true
         type: string
+      image_gen_only_inspection:
+        description: Require the dedicated read-only image-gen token for preflight
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -47,6 +51,10 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+
+      - name: Reject image-gen-only inspection for other targets
+        if: inputs.image_gen_only_inspection && inputs.target != 'image-gen'
+        run: exit 1
 
       - name: Require an enabled production target
         env:
@@ -86,7 +94,7 @@ jobs:
         id: duplicate-deploy-check
         timeout-minutes: 5
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_PRODUCTION_READONLY_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets[(inputs.target == 'image-gen' && inputs.image_gen_only_inspection && 'FLY_IMAGE_GEN_READONLY_TOKEN') || 'FLY_PRODUCTION_READONLY_TOKEN'] }}
           GITHUB_TOKEN: ${{ github.token }}
           REVIEWED_IMAGE: ${{ inputs.rollback_image }}
           TARGET: ${{ inputs.target }}

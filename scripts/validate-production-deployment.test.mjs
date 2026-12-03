@@ -8427,6 +8427,40 @@ describe("production deployment contract", () => {
     );
   });
 
+  it.each([
+    [
+      "default stays optional",
+      "type: boolean\n        default: false",
+      "type: boolean\n        default: true",
+    ],
+    [
+      "only image-gen may request it",
+      "if: inputs.image_gen_only_inspection && inputs.target != 'image-gen'",
+      "if: false",
+    ],
+    [
+      "an empty child never falls back to the shared credential",
+      "secrets[(inputs.target == 'image-gen' && inputs.image_gen_only_inspection && 'FLY_IMAGE_GEN_READONLY_TOKEN') || 'FLY_PRODUCTION_READONLY_TOKEN']",
+      "inputs.image_gen_only_inspection && secrets.FLY_IMAGE_GEN_READONLY_TOKEN || secrets.FLY_PRODUCTION_READONLY_TOKEN",
+    ],
+    [
+      "missing selected credentials stop the preflight",
+      'test -n "$FLY_API_TOKEN"',
+      'test -n "$FLY_API_TOKEN" || true',
+    ],
+  ])("enforces scoped inspection: %s", (_label, original, replacement) => {
+    const root = createRepositoryFixture();
+    replaceFixtureText(root, ".github/workflows/deploy-production.yml", original, replacement);
+    expect(() => validateProductionRepository(root)).toThrow("Image-gen-only inspection must explicitly select");
+  });
+
+  it("keeps the image-gen read-only token out of every other workflow", () => {
+    const root = createRepositoryFixture();
+    const file = path.join(root, ".github/workflows/main.yml");
+    fs.appendFileSync(file, "\n# FLY_IMAGE_GEN_READONLY_TOKEN\n");
+    expect(() => validateProductionRepository(root)).toThrow("image-gen read-only token may appear only");
+  });
+
   it("runs readonly live preflight before Node setup and production approval", () => {
     const root = createRepositoryFixture();
     replaceFixtureText(
