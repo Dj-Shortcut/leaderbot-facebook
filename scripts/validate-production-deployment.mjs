@@ -627,7 +627,7 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
   for (const [workflowPath, workflow] of allWorkflowSources) {
     if (
       workflowPath !== PRODUCTION_WORKFLOW_PATH &&
-      workflow.includes("FLY_IMAGE_GEN_READONLY_TOKEN")
+      (workflow.includes("FLY_IMAGE_GEN_READONLY_TOKEN") || workflow.includes("FLY_TEMP_ORG_READONLY_TOKEN"))
     ) {
       fail("The image-gen read-only token may appear only in the protected deployment preflight");
     }
@@ -2894,17 +2894,30 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
     validateJob ?? "",
     "Reject image-gen-only inspection for other targets",
   );
+  const temporaryInspectionGuard = namedWorkflowStepBodies(
+    validateJob ?? "",
+    "Reject invalid temporary organization inspection",
+  );
   if (
     !workflow.includes(
       "      image_gen_only_inspection:\n        description: Require the dedicated read-only image-gen token for preflight\n        type: boolean\n        default: false",
     ) ||
+    !workflow.includes(
+      "      temporary_org_inspection:\n        description: Use the separate temporary organization read token for image-gen preflight\n        type: boolean\n        default: false",
+    ) ||
+    temporaryInspectionGuard.length !== 1 ||
+    !temporaryInspectionGuard[0].trimEnd().endsWith(
+      "        if: inputs.temporary_org_inspection && (inputs.target != 'image-gen' || inputs.image_gen_only_inspection)\n        run: exit 1",
+    ) ||
+    validateJob.indexOf(temporaryInspectionGuard[0]) >= targetGateIndex ||
+    occurrenceCount(workflow, "FLY_TEMP_ORG_READONLY_TOKEN") !== 1 ||
     scopedInspectionGuard.length !== 1 ||
     !scopedInspectionGuard[0].trimEnd().endsWith(
       "        if: inputs.image_gen_only_inspection && inputs.target != 'image-gen'\n        run: exit 1",
     ) ||
     validateJob.indexOf(scopedInspectionGuard[0]) >= targetGateIndex ||
     !readonlyPreflightStep?.includes(
-      "FLY_API_TOKEN: ${{ secrets[(inputs.target == 'image-gen' && inputs.image_gen_only_inspection && 'FLY_IMAGE_GEN_READONLY_TOKEN') || 'FLY_PRODUCTION_READONLY_TOKEN'] }}",
+      "FLY_API_TOKEN: ${{ secrets[(inputs.target == 'image-gen' && inputs.temporary_org_inspection && 'FLY_TEMP_ORG_READONLY_TOKEN') || (inputs.target == 'image-gen' && inputs.image_gen_only_inspection && 'FLY_IMAGE_GEN_READONLY_TOKEN') || 'FLY_PRODUCTION_READONLY_TOKEN'] }}",
     ) ||
     !readonlyPreflightStep.includes('run: |\n          test -n "$FLY_API_TOKEN"\n') ||
     occurrenceCount(workflow, "FLY_IMAGE_GEN_READONLY_TOKEN") !== 1

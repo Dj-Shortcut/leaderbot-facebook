@@ -620,7 +620,18 @@ Its default inspection credential is `FLY_PRODUCTION_READONLY_TOKEN`, an
 expiring Fly organization read-only token. For an image-gen release, set
 `image_gen_only_inspection=true` to require `FLY_IMAGE_GEN_READONLY_TOKEN`
 from this environment. Provision that optional credential as a read-only
-derivative of a token restricted to `leaderbot-fb-image-gen`. The chosen
+derivative of a token restricted to `leaderbot-fb-image-gen`.
+
+For an explicitly authorized test of a directly issued temporary organization
+read-only credential, store it separately as `FLY_TEMP_ORG_READONLY_TOKEN`
+in `production-inspection` and select `temporary_org_inspection=true` with
+`target=image-gen`. This credential has organization read scope. The preflight
+reads metadata only for `leaderbot-fb-image-gen`. The two optional modes are
+mutually exclusive. An absent selected secret stops the check. For inspection
+alone, cancel the run after the metadata check succeeds and before approving
+the separate `production` job.
+
+The chosen
 credential must exist for preflight to proceed. The early safety gate may
 use it only for metadata-only config,
 release, image, Machine, and scale reads. It must never use logs, SSH, volumes,
