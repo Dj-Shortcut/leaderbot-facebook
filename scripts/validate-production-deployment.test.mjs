@@ -8597,9 +8597,14 @@ describe("production deployment contract", () => {
 
   it.each([
     [
-      "default stays optional",
-      "type: boolean\n        default: false",
-      "type: boolean\n        default: true",
+      "dedicated image-gen inspection stays opt-in",
+      "Require the dedicated read-only image-gen token for preflight\n        type: boolean\n        default: false",
+      "Require the dedicated read-only image-gen token for preflight\n        type: boolean\n        default: true",
+    ],
+    [
+      "temporary organization inspection stays opt-in",
+      "Use the separate temporary organization read token for image-gen preflight\n        type: boolean\n        default: false",
+      "Use the separate temporary organization read token for image-gen preflight\n        type: boolean\n        default: true",
     ],
     [
       "only image-gen may request it",
@@ -8607,26 +8612,59 @@ describe("production deployment contract", () => {
       "if: false",
     ],
     [
-      "an empty child never falls back to the shared credential",
-      "secrets[(inputs.target == 'image-gen' && inputs.image_gen_only_inspection && 'FLY_IMAGE_GEN_READONLY_TOKEN') || 'FLY_PRODUCTION_READONLY_TOKEN']",
-      "inputs.image_gen_only_inspection && secrets.FLY_IMAGE_GEN_READONLY_TOKEN || secrets.FLY_PRODUCTION_READONLY_TOKEN",
+      "temporary organization inspection rejects every other target",
+      "if: inputs.temporary_org_inspection && (inputs.target != 'image-gen' || inputs.image_gen_only_inspection)",
+      "if: inputs.temporary_org_inspection && inputs.image_gen_only_inspection",
+    ],
+    [
+      "the two optional inspection modes cannot be combined",
+      "if: inputs.temporary_org_inspection && (inputs.target != 'image-gen' || inputs.image_gen_only_inspection)",
+      "if: inputs.temporary_org_inspection && inputs.target != 'image-gen'",
+    ],
+    [
+      "an empty selected credential never falls back after lookup",
+      "secrets[(inputs.target == 'image-gen' && inputs.temporary_org_inspection && 'FLY_TEMP_ORG_READONLY_TOKEN') || (inputs.target == 'image-gen' && inputs.image_gen_only_inspection && 'FLY_IMAGE_GEN_READONLY_TOKEN') || 'FLY_PRODUCTION_READONLY_TOKEN']",
+      "(inputs.temporary_org_inspection && secrets.FLY_TEMP_ORG_READONLY_TOKEN) || (inputs.image_gen_only_inspection && secrets.FLY_IMAGE_GEN_READONLY_TOKEN) || secrets.FLY_PRODUCTION_READONLY_TOKEN",
+    ],
+    [
+      "the temporary name cannot replace the default credential",
+      "|| 'FLY_PRODUCTION_READONLY_TOKEN']",
+      "|| 'FLY_TEMP_ORG_READONLY_TOKEN']",
+      "FLY_PRODUCTION_READONLY_TOKEN may exist only in the three trusted production-inspection preflights",
     ],
     [
       "missing selected credentials stop the preflight",
       'test -n "$FLY_API_TOKEN"',
       'test -n "$FLY_API_TOKEN" || true',
     ],
-  ])("enforces scoped inspection: %s", (_label, original, replacement) => {
+  ])("enforces scoped inspection: %s", (_label, original, replacement, expectedError) => {
     const root = createRepositoryFixture();
     replaceFixtureText(root, ".github/workflows/deploy-production.yml", original, replacement);
-    expect(() => validateProductionRepository(root)).toThrow("Image-gen-only inspection must explicitly select");
+    expect(() => validateProductionRepository(root)).toThrow(
+      expectedError ?? "Image-gen-only inspection must explicitly select",
+    );
   });
 
-  it("keeps the image-gen read-only token out of every other workflow", () => {
+  it.each([
+    "FLY_IMAGE_GEN_READONLY_TOKEN",
+    "FLY_TEMP_ORG_READONLY_TOKEN",
+  ])("keeps %s out of every other workflow", (name) => {
     const root = createRepositoryFixture();
     const file = path.join(root, ".github/workflows/main.yml");
-    fs.appendFileSync(file, "\n# FLY_IMAGE_GEN_READONLY_TOKEN\n");
+    fs.appendFileSync(file, `\n# ${name}\n`);
     expect(() => validateProductionRepository(root)).toThrow("image-gen read-only token may appear only");
+  });
+
+  it("keeps the temporary inspection secret out of the production deploy job", () => {
+    const root = createRepositoryFixture();
+    const deployToken = "FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}";
+    replaceFixtureText(
+      root,
+      ".github/workflows/deploy-production.yml",
+      deployToken,
+      deployToken + "\n          INSPECTION_TOKEN: ${{ secrets.FLY_TEMP_ORG_READONLY_TOKEN }}",
+    );
+    expect(() => validateProductionRepository(root)).toThrow("Image-gen-only inspection must explicitly select");
   });
 
   it("runs readonly live preflight before Node setup and production approval", () => {
