@@ -13,6 +13,7 @@ on:
           - image-gen-bridge
           - image-gen-runtime
           - image-gen-owner-photo-pilot
+          - image-gen-ordinary-messenger-handoff
           - storage-proxy
 
 permissions:
@@ -91,6 +92,16 @@ jobs:
           pnpm --dir "$pilot" check
           pnpm --dir "$pilot" test
 
+      - name: Prepare and test only the ordinary Messenger adapter on the reviewed release
+        if: inputs.target == 'image-gen-ordinary-messenger-handoff'
+        run: |
+          node scripts/prepare-ordinary-messenger-handoff.mjs prepare "$RUNNER_TEMP/ordinary-messenger"
+          app="$RUNNER_TEMP/ordinary-messenger/apps/image-gen"
+          pnpm --dir "$app" audit --audit-level=moderate
+          pnpm --dir "$app" install --frozen-lockfile
+          pnpm --dir "$app" check
+          pnpm --dir "$app" test
+
       - name: Install exact verified flyctl
         timeout-minutes: 3
         shell: bash
@@ -163,6 +174,15 @@ jobs:
               schema_maximum="0018_credit_checkout_reservation"
               base_image="$(jq -er .baseImage deploy/production/owner-photo-pilot/source.json)"
               ;;
+            image-gen-ordinary-messenger-handoff)
+              app="leaderbot-fb-image-gen"
+              context="$RUNNER_TEMP/ordinary-messenger/apps/image-gen"
+              dockerfile="deploy/production/ordinary-messenger-handoff/Dockerfile"
+              kind="runtime"
+              schema_minimum="0018_credit_checkout_reservation"
+              schema_maximum="0018_credit_checkout_reservation"
+              base_image="$(jq -er .baseImage deploy/production/ordinary-messenger-handoff/source.json)"
+              ;;
             storage-proxy)
               app="leaderbot-storage-proxy"
               context="apps/image-gen/storage-proxy"
@@ -198,8 +218,13 @@ jobs:
         if: startsWith(inputs.target, 'image-gen-')
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           test -n "$FLY_API_TOKEN"
+          if [[ "$ARTIFACT_DOCKERFILE" = "deploy/production/ordinary-messenger-handoff/Dockerfile" ]]; then
+            node scripts/validate-production-deployment.mjs --settled-live image-gen --output-json > "$RUNNER_TEMP/settled-handoff-base.json"
+            node scripts/prepare-ordinary-messenger-handoff.mjs check-live "$RUNNER_TEMP/settled-handoff-base.json"
+          fi
           flyctl auth docker
 
       - name: Authenticate to the storage-proxy registry
@@ -228,6 +253,16 @@ jobs:
           base_commit="$(jq -er .baseCommit deploy/production/owner-photo-pilot/source.json)"
           test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ARTIFACT_BASE_IMAGE")" = "$base_commit"
 
+      - name: Authenticate immutable ordinary Messenger predecessor and revision
+        if: inputs.target == 'image-gen-ordinary-messenger-handoff'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker pull "$ARTIFACT_BASE_IMAGE"
+          node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE" >/dev/null
+          base_commit="$(jq -er .baseCommit deploy/production/ordinary-messenger-handoff/source.json)"
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ARTIFACT_BASE_IMAGE")" = "$base_commit"
+
       - name: Build and push exact artifact
         id: image
         run: |
@@ -241,6 +276,8 @@ jobs:
           )
           if [[ "$ARTIFACT_DOCKERFILE" = "deploy/production/owner-photo-pilot/Dockerfile" ]]; then
             args+=(--build-arg "PILOT_BASE_IMAGE=$ARTIFACT_BASE_IMAGE")
+          elif [[ "$ARTIFACT_DOCKERFILE" = "deploy/production/ordinary-messenger-handoff/Dockerfile" ]]; then
+            args+=(--build-arg "HANDOFF_BASE_IMAGE=$ARTIFACT_BASE_IMAGE")
           fi
           if [[ -n "$ARTIFACT_DOCKERFILE" ]]; then
             args+=(--file "$ARTIFACT_DOCKERFILE")
@@ -378,7 +415,7 @@ jobs:
           fi
 
       - name: Prove runtime refuses pre-credit schemas and accepts exact 0018
-        if: inputs.target == 'image-gen-runtime' || inputs.target == 'image-gen-owner-photo-pilot'
+        if: inputs.target == 'image-gen-runtime' || inputs.target == 'image-gen-owner-photo-pilot' || inputs.target == 'image-gen-ordinary-messenger-handoff'
         run: |
           docker run --rm "$ARTIFACT_IMAGE" timeout -k 1s 1s true
           docker run --rm --entrypoint node "$ARTIFACT_IMAGE" --check /app/dist/index.cjs
@@ -437,6 +474,14 @@ jobs:
             --file "$ARTIFACT_DOCKERFILE" --output "type=tar,dest=$builder_tar" "$ARTIFACT_CONTEXT"
           bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"
 
+      - name: Compare ordinary adapter image with reviewed predecessor and independent server build
+        if: inputs.target == 'image-gen-ordinary-messenger-handoff'
+        run: |
+          docker buildx build --platform linux/amd64 --target handoff_bundle \
+            --build-arg "HANDOFF_BASE_IMAGE=$ARTIFACT_BASE_IMAGE" --file "$ARTIFACT_DOCKERFILE" \
+            --output "type=local,dest=$RUNNER_TEMP/ordinary-bundle" "$ARTIFACT_CONTEXT"
+          bash scripts/check-ordinary-messenger-image.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$RUNNER_TEMP/ordinary-bundle/index.cjs"
+
       - name: Remove registry credential before attestation
         if: always()
         run: docker logout registry.fly.io
@@ -458,6 +503,17 @@ jobs:
           subject-digest: ${{ steps.image.outputs.digest }}
           predicate-type: https://leaderbot.live/attestations/owner-photo-pilot/v1
           predicate-path: deploy/production/owner-photo-pilot/source.json
+          push-to-registry: false
+
+      - name: Attest the ordinary adapter source and specific settled predecessor
+        if: inputs.target == 'image-gen-ordinary-messenger-handoff'
+        id: ordinary-material
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: registry.fly.io/${{ steps.contract.outputs.app }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          predicate-type: https://leaderbot.live/attestations/ordinary-messenger-handoff/v1
+          predicate-path: deploy/production/ordinary-messenger-handoff/source.json
           push-to-registry: false
 
       - name: Create bridge-material predicate
@@ -517,6 +573,7 @@ jobs:
           PROVENANCE_ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
           PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
           PILOT_BUNDLE: ${{ steps.pilot-material.outputs.bundle-path }}
+          ORDINARY_BUNDLE: ${{ steps.ordinary-material.outputs.bundle-path }}
           BRIDGE_ATTESTATION_ID: ${{ steps.bridge-material.outputs.attestation-id }}
           BRIDGE_ATTESTATION_URL: ${{ steps.bridge-material.outputs.attestation-url }}
           BRIDGE_BUNDLE: ${{ steps.bridge-material.outputs.bundle-path }}
@@ -529,6 +586,9 @@ jobs:
           cp "$PROVENANCE_BUNDLE" "$output/provenance.json"
           if [[ -n "$PILOT_BUNDLE" ]]; then
             cp "$PILOT_BUNDLE" "$output/owner-photo-pilot.json"
+          fi
+          if [[ -n "$ORDINARY_BUNDLE" ]]; then
+            cp "$ORDINARY_BUNDLE" "$output/ordinary-messenger-handoff.json"
           fi
           if [[ -n "$BRIDGE_BUNDLE" ]]; then
             cp "$BRIDGE_BUNDLE" "$output/bridge-material.json"

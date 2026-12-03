@@ -11,6 +11,8 @@ Last state reset: **2026-08-27**.
 
 ## Owner-only Cloudflare migration pilot
 
+- [ ] Build and attest the ordinary Messenger adapter on the settled v394 release, review the actual digest for promotion, then confirm a real button click through the existing Fly callback. [Ordinary adapter recipe](../../deploy/production/ordinary-messenger-handoff/README.md)
+
 - [ ] Review the [isolated source and build recipe](../../deploy/production/owner-photo-pilot/README.md), clear its own dependency audit, and verify the staging receiver before entering the protected build and separate promotion. The synthetic photo and quote pilot remains unactivated.
 
 ## Lower-cost Fly capacity (29 September 2026)

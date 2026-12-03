@@ -1,0 +1,102 @@
+diff --git a/apps/image-gen/server/_core/meta/webhookIngressQueue.ts b/apps/image-gen/server/_core/meta/webhookIngressQueue.ts
+index 87bf978..57439a9 100644
+--- a/apps/image-gen/server/_core/meta/webhookIngressQueue.ts
++++ b/apps/image-gen/server/_core/meta/webhookIngressQueue.ts
+@@ -1,3 +1,8 @@
++import {
++  deliverV2Handoff,
++  isV2Handoff,
++  makeV2Handoff,
++} from "./v2MessengerHandoff";
+ import { createHash, randomUUID } from "node:crypto";
+ import {
+   ensureRedisReady,
+@@ -51,7 +56,7 @@ const DEFAULT_WEBHOOK_INGRESS_DEAD_MAX_ITEMS = 1_000;
+ type WebhookChannel = "facebook" | "whatsapp";
+ type WebhookIngressPrivacyControl = "erasure_retry";
+
+-type WebhookIngressSubject = {
++export type WebhookIngressSubject = {
+   workspaceId: number;
+   channelConnectionId: number;
+   bindingEpoch: number;
+@@ -363,7 +368,8 @@ function hasExactWebhookIngressPrivacyScope(
+ }
+
+ async function createFacebookIngressDeliveries(
+-  payload: unknown
++  payload: unknown,
++  selectDestination = false
+ ): Promise<WebhookIngressUnit[]> {
+   if (!payload || typeof payload !== "object") return [];
+   const entries = (payload as { entry?: unknown; object?: unknown }).entry;
+@@ -427,9 +433,17 @@ async function createFacebookIngressDeliveries(
+         }
+         throw error;
+       }
++      const subject = { ...ownership, userKey, privacyEpoch };
++      const handoff = selectDestination
++        ? await makeV2Handoff(messengerEvent, subject)
++        : undefined;
++      const originalPayload = { object, entry: [{ ...entry, messaging: [event] }] };
++      // Settle Fly's own receipts first. The canary copy never claims their replay slot.
++      if (handoff && messengerEvent.delivery)
++        deliveries.push({ payload: originalPayload, subjects: [subject] });
+       deliveries.push({
+-        payload: { object, entry: [{ ...entry, messaging: [event] }] },
+-        subjects: [{ ...ownership, userKey, privacyEpoch }],
++        payload: handoff ?? originalPayload,
++        subjects: [subject],
+       });
+     }
+   }
+@@ -655,6 +669,10 @@ async function processQueuedWebhookDelivery(
+     throw new Error("Meta webhook delivery privacy scope is unavailable");
+   }
+   const subject = delivery.subjects[0];
++  if (delivery.channel === "facebook" && isV2Handoff(delivery.payload)) {
++    await deliverV2Handoff(delivery.payload, subject);
++    return;
++  }
+   if (delivery.channel === "whatsapp") {
+     const events = extractWhatsAppEvents(delivery.payload);
+     const event = events[0];
+@@ -795,7 +813,7 @@ export async function enqueueWebhookIngressDelivery(
+ ): Promise<void> {
+   const units =
+     channel === "facebook"
+-      ? await createFacebookIngressDeliveries(payload)
++      ? await createFacebookIngressDeliveries(payload, true)
+       : await createWhatsAppIngressDeliveries(payload);
+   for (const unit of units) {
+     const persist = () =>
+diff --git a/apps/image-gen/server/_core/webhookReplayProtection.ts b/apps/image-gen/server/_core/webhookReplayProtection.ts
+index 70663dc..efcf4f6 100644
+--- a/apps/image-gen/server/_core/webhookReplayProtection.ts
++++ b/apps/image-gen/server/_core/webhookReplayProtection.ts
+@@ -627,6 +627,25 @@ export async function claimWebhookReplayKey(key: string): Promise<boolean> {
+   return result === "OK";
+ }
+
++/** The shared Redis SET NX keeps a repeated handoff from entering the old bot on rollback. */
++export async function claimV2Handoff(
++  key: string,
++  scopeHash: string
++): Promise<boolean> {
++  const redis = await getRedisClient();
++  const slot = toRedisReplayKey(key);
++  const owner = `v2-handoff:${scopeHash}`;
++  return (
++    (await redis.set(
++      slot,
++      owner,
++      "EX",
++      Math.max(getReplayTtlSeconds(), 7 * 86400),
++      "NX"
++    )) === "OK" || (await redis.get(slot)) === owner
++  );
++}
++
+ export async function claimWhatsAppWebhookReplayLeaseWithDeps(input: {
+   key: string;
+   deps: WhatsAppWebhookReplayDeps;

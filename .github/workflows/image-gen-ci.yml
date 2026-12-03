@@ -18,6 +18,7 @@ jobs:
     outputs:
       image_gen: ${{ steps.classify.outputs.image_gen }}
       owner_photo_pilot: ${{ steps.pilot.outputs.changed }}
+      ordinary_messenger_handoff: ${{ steps.pilot.outputs.ordinary }}
     steps:
       - name: Checkout history for exact change classification
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -49,7 +50,19 @@ jobs:
           const paths = changedPathsFromGit();
           const changed = !paths || paths.some(path =>
             path.startsWith("deploy/production/owner-photo-pilot/") || inputs.has(path));
-          appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
+          const ordinaryInputs = new Set([
+            ...inputs,
+            ".github/workflows/deploy-production.yml",
+            "scripts/prepare-ordinary-messenger-handoff.mjs",
+            "scripts/check-ordinary-messenger-image.sh",
+            "scripts/verify-production-artifact-attestation.mjs",
+            "apps/image-gen/server/_core/meta/v2MessengerHandoff.ts",
+            "apps/image-gen/server/_core/meta/v2MessengerHandoff.test.ts",
+            "deploy/production/owner-photo-pilot/dependencies.patch",
+          ]);
+          const ordinary = !paths || paths.some(path =>
+            path.startsWith("deploy/production/ordinary-messenger-handoff/") || ordinaryInputs.has(path));
+          appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\nordinary=${ordinary}\n`);
           JS
 
   owner-photo-pilot:
@@ -75,7 +88,7 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.28.1 --activate
       - name: Materialize reviewed candidate
-        run: node scripts/prepare-owner-photo-pilot.mjs "$RUNNER_TEMP/owner-photo-pilot"
+        run: node scripts/prepare-owner-photo-pilot.mjs "$RUNNER_TEMP/owner-photo-pilot" --rehearse-published
       - name: Install candidate lockfile
         id: install
         working-directory: ${{ runner.temp }}/owner-photo-pilot/apps/image-gen
@@ -126,6 +139,47 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: ${{ runner.temp }}/owner-photo-pilot/apps/image-gen
         run: pnpm audit --audit-level=moderate
+
+  ordinary-messenger:
+    name: Verify the isolated ordinary Messenger adapter
+    needs: changes
+    if: needs.changes.outputs.ordinary_messenger_handoff == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24"
+      - name: Materialize v394 and test the actual signed Messenger adapter
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.28.1 --activate
+          node scripts/prepare-ordinary-messenger-handoff.mjs prepare "$RUNNER_TEMP/ordinary-messenger"
+          app="$RUNNER_TEMP/ordinary-messenger/apps/image-gen"
+          pnpm --dir "$app" install --frozen-lockfile
+          pnpm --dir "$app" audit --audit-level=moderate
+          pnpm --dir "$app" check
+          pnpm --dir "$app" test
+      - name: Verify the published server bundle and immutable inherited application files on a local predecessor
+        run: |
+          docker build --tag ordinary-ci-base - <<'DOCKER'
+          FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43
+          LABEL io.leaderbot.test.predecessor="fixture"
+          RUN mkdir -p /app/dist && touch /app/dist/index.cjs /app/dist/billing-trigger-runtime-preflight.cjs /app/ci-marker
+          DOCKER
+          context="$RUNNER_TEMP/ordinary-messenger/apps/image-gen"
+          args=(--builder default --platform linux/amd64 --file deploy/production/ordinary-messenger-handoff/Dockerfile
+            --build-arg HANDOFF_BASE_IMAGE=ordinary-ci-base --build-arg "SOURCE_REVISION=$GITHUB_SHA")
+          evidence="$RUNNER_TEMP/ordinary-bundle"
+          docker buildx build "${args[@]}" --target handoff_bundle --output "type=local,dest=$evidence" "$context"
+          docker buildx build "${args[@]}" --target runtime --load --tag ordinary-ci "$context"
+          bash scripts/check-ordinary-messenger-image.sh ordinary-ci-base ordinary-ci "$GITHUB_SHA" "$evidence/index.cjs"
 
   checks:
     needs: changes

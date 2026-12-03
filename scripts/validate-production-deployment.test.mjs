@@ -10790,7 +10790,7 @@ describe("settled production identity", () => {
     sleepImpl: async () => {},
   };
 
-  it.each(["stable", "wrong_image", "changed_watermark"])(
+  it.each(["stable", "wrong_image", "changed_watermark", "stable_handoff", "stale_handoff_release"])(
     "executes rollback capture against %s settlement evidence",
     (scenario) => {
       const root = createRepositoryFixture();
@@ -10798,13 +10798,24 @@ describe("settled production identity", () => {
         fs.readFileSync(path.join(root, "deploy/production/apps.json"), "utf8"),
       );
       const predecessor = manifest.apps["image-gen"].reviewedSettledPredecessor;
+      const handoff = scenario.includes("handoff");
+      const recipePath = "deploy/production/ordinary-messenger-handoff/source.json";
+      for (const relativePath of ["scripts/prepare-ordinary-messenger-handoff.mjs", recipePath]) {
+        fs.mkdirSync(path.dirname(path.join(root, relativePath)), { recursive: true });
+        fs.copyFileSync(path.join(repoRoot, relativePath), path.join(root, relativePath));
+      }
+      if (handoff) {
+        const app = manifest.apps["image-gen"];
+        app.reviewedOrdinaryMessengerMaterials = { [app.reviewedImage]: JSON.parse(fs.readFileSync(path.join(root, recipePath), "utf8")) };
+        fs.writeFileSync(path.join(root, "deploy/production/apps.json"), JSON.stringify(manifest));
+      }
       const initial = {
         target: "image-gen",
         app: "leaderbot-fb-image-gen",
         identity: predecessor.identity,
         expectedImage:
           scenario === "wrong_image" ? "unreviewed-image" : predecessor.image,
-        releaseVersion: 374,
+        releaseVersion: scenario === "stable_handoff" ? 394 : 374,
         releaseWatermark: "a".repeat(64),
       };
       const confirmed = {
@@ -10830,6 +10841,7 @@ describe("settled production identity", () => {
       const script = `
 node() {
   case "$2" in
+    check-promoted-live) command node "$@" ;;
     --settled-live)
       if test -e "$RUNNER_TEMP/settlement-read"; then
         printf '%s\\n' "$CONFIRMED_STATE"
@@ -10859,13 +10871,14 @@ ${workflow.slice(start, end)}
             RUNNER_TEMP: root,
             INITIAL_STATE: JSON.stringify(initial),
             CONFIRMED_STATE: JSON.stringify(confirmed),
+            REVIEWED_IMAGE: manifest.apps["image-gen"].reviewedImage,
             EXPECTED_IMAGE: predecessor.image,
             EXPECTED_IDENTITY: predecessor.identity,
             RESTORE_CONFIG: predecessor.path,
           },
           stdio: "pipe",
         });
-      if (scenario !== "stable") {
+      if (!["stable", "stable_handoff"].includes(scenario)) {
         expect(run).toThrow();
         return;
       }

@@ -10,3 +10,10 @@ const label = execFileSync("docker", [
   image,
 ], { encoding: "utf8", timeout: 15000 }).trim();
 if (label !== (policy.pilotMaterials ? "v1" : "")) throw new Error("Pilot image marker differs from reviewed materials.");
+
+const handoffLabel = execFileSync("docker", [
+  "image", "inspect", "--format",
+  '{{if index .Config.Labels "io.leaderbot.ordinary-messenger-handoff"}}{{index .Config.Labels "io.leaderbot.ordinary-messenger-handoff"}}{{end}}',
+  image,
+], { encoding: "utf8", timeout: 15000 }).trim();
+if (handoffLabel !== (policy.ordinaryMaterials ? "v1" : "")) throw new Error("Ordinary handoff image marker differs from reviewed materials.");

@@ -491,6 +491,7 @@ jobs:
       - name: Record rollback release
         timeout-minutes: 5
         env:
+          REVIEWED_IMAGE: ${{ inputs.rollback_image }}
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -577,6 +578,8 @@ jobs:
           confirmed_settled_state="$(node scripts/validate-production-deployment.mjs \
             --settled-live image-gen --output-json)"
           test "$(jq -cS . <<<"$settled_state")" = "$(jq -cS . <<<"$confirmed_settled_state")"
+          printf '%s\n' "$confirmed_settled_state" > "$RUNNER_TEMP/confirmed-handoff-predecessor.json"
+          node scripts/prepare-ordinary-messenger-handoff.mjs check-promoted-live "$RUNNER_TEMP/confirmed-handoff-predecessor.json" "$REVIEWED_IMAGE"
 
       - name: Verify settled image-gen predecessor
         timeout-minutes: 3

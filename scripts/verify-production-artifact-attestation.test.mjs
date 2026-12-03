@@ -121,6 +121,32 @@ describe("production artifact attestations after the repository rename", () => {
     candidateTree: "4".repeat(40), ffmpegVersion: "8.1.4-r0",
   };
   const pilotPredicate = "https://leaderbot.live/attestations/owner-photo-pilot/v1";
+  const ordinaryPredicate = "https://leaderbot.live/attestations/ordinary-messenger-handoff/v1";
+  const ordinaryMaterials = {...pilot, baseDeployment:"deploy-123-1", baseReleaseVersion:394};
+  function ordinaryFixture(edit) {
+    return fixture({
+      repository: CURRENT,
+      mutateApp: app => { app.reviewedOrdinaryMessengerMaterials = {[IMAGE]:ordinaryMaterials}; },
+      mutateResult(result) {
+        const {statement} = result.verificationResult;
+        if(statement.predicateType === ordinaryPredicate) {
+          statement.predicate = {...ordinaryMaterials};
+          edit?.(result.verificationResult);
+        }
+      },
+    });
+  }
+  it("binds the signed ordinary adapter to its release, predecessor, main revision and candidate tree", () => {
+    const accepted=ordinaryFixture();
+    expect(accepted.verify()).toHaveLength(1);
+    expect(accepted.run.mock.calls.filter(([,a])=>a[1]==="verify")).toHaveLength(2);
+    for(const delta of [{baseReleaseVersion:395},{baseImage:IMAGE},{candidateTree:"0".repeat(40)}]){
+      expect(()=>ordinaryFixture(v=>Object.assign(v.statement.predicate,delta)).verify()).toThrow();
+    }
+    expect(()=>ordinaryFixture(v=>{v.signature.certificate.sourceRepositoryRef="refs/heads/feature";}).verify()).toThrow();
+    expect(()=>ordinaryFixture(v=>{v.statement.subject[0].digest.sha256="0".repeat(64);}).verify()).toThrow();
+    expect(()=>fixture({repository:CURRENT}).verify(IMAGE,ordinaryPredicate)).toThrow();
+  });
   function pilotFixture(change) {
     return fixture({
       repository: CURRENT,
