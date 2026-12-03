@@ -1322,35 +1322,69 @@ it("calls Fly only before the reviewed window ends and preserves its exit status
   expect(rejections).toBe(1);
 });
 
-it("restores the reviewed closed predecessor after expiry and rejects a one-byte config change", () => {
+it("runs the actual recovery step through npm after expiry only for the hash-bound predecessor capture", () => {
   const rootDir = createRepositoryFixture({ boundedTest: true });
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(rootDir, "deploy/production/apps.json"), "utf8"),
-  );
-  const predecessor = manifest.apps["image-gen"].reviewedSettledPredecessor;
-  const capture = path.join(rootDir, "before.fly.toml");
-  fs.copyFileSync(path.join(rootDir, predecessor.path), capture);
-  const flags = [
-    "--remote-only", "--yes", "--config", capture,
-    "--image-label", "rollback-1-1", "--env", `LEADERBOT_DEPLOYMENT_IDENTITY=${predecessor.identity}`,
-  ];
-  const calls = [];
-  const options = {
-    rootDir, image: predecessor.image, now: () => Date.UTC(2100, 0, 1),
-    run: (...args) => { calls.push(args); return { status: 0 }; },
-  };
-  expect(deployReviewedImageGen(flags, options)).toBe(0);
-  expect(calls).toEqual([[
-    "fly",
-    ["deploy", "--config", "fly.toml", "--strategy", "rolling", "--image", predecessor.image, ...flags],
-    { cwd: path.join(rootDir, "apps/image-gen"), stdio: "inherit" },
-  ]]);
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "deploy/production/apps.json"), "utf8"));
+  const app = manifest.apps["image-gen"];
+  const predecessor = app.reviewedSettledPredecessor;
+  const afterWindow = Date.UTC(2100, 0, 1);
+  expect(() => verifyPageAuditRolloutWindow(app.reviewedImage, { rootDir, now: afterWindow })).toThrow();
+  const reviewed = getReviewedRestoreConfig("image-gen", predecessor.image, predecessor.identity, rootDir);
+  const release = path.join(rootDir, "leaderbot-release");
+  fs.mkdirSync(release);
+  const capture = path.join(release, "before.fly.toml");
+  const identity = path.join(release, "rollback-identity.txt");
+  fs.copyFileSync(path.join(rootDir, reviewed), capture);
+  fs.writeFileSync(identity, predecessor.identity);
+  fs.writeFileSync(path.join(release, "rollback-image.txt"), predecessor.image);
 
-  calls.length = 0;
+  const workflow = fs.readFileSync(path.join(rootDir, ".github/workflows/deploy-production.yml"), "utf8");
+  const restore = workflow.split("      - name: Restore captured image-gen release\n")[1]
+    .split("\n      - name:")[0].split("        run: |\n")[1].replace(/^          /gm, "");
+  expect(restore).toContain("npm run deploy:image-gen -- --remote-only --yes");
+  const bin = path.join(rootDir, "bin");
+  fs.mkdirSync(bin);
+  const log = path.join(rootDir, "fly-calls.jsonl");
+  const fakeFly = path.join(bin, "fly");
+  fs.writeFileSync(fakeFly, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const call = { cwd: process.cwd(), args: process.argv.slice(2) };
+appendFileSync(process.env.TEST_FLY_CALLS, JSON.stringify(call) + "\\n");
+`, { mode: 0o755 });
+  fs.symlinkSync(fakeFly, path.join(bin, "flyctl"));
+  const clock = path.join(bin, "clock.cjs");
+  fs.writeFileSync(clock, `Date.now = () => ${afterWindow};\n`);
+  const runRestore = () => {
+    fs.writeFileSync(log, "");
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", restore], {
+      cwd: rootDir, encoding: "utf8", env: {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`, NODE_OPTIONS: `--require=${JSON.stringify(clock)}`,
+        REQUESTED_IMAGE: app.reviewedImage, TEST_FLY_CALLS: log, RUNNER_TEMP: rootDir,
+        GITHUB_RUN_ID: "1", GITHUB_RUN_ATTEMPT: "1", npm_config_offline: "true", npm_config_cache: path.join(rootDir, "npm-cache"),
+      },
+    });
+    const deploys = fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line))
+      .filter(call => call.args[0] === "deploy");
+    return { status: result.status, deploys };
+  };
+  const restored = runRestore();
+  expect(restored.status).toBe(0);
+  expect(restored.deploys).toEqual([{
+    cwd: fs.realpathSync(path.join(rootDir, "apps/image-gen")),
+    args: ["deploy", "--config", "fly.toml", "--strategy", "rolling", "--image", predecessor.image,
+      "--remote-only", "--yes", "--config", capture, "--image-label", "rollback-1-1",
+      "--env", `LEADERBOT_DEPLOYMENT_IDENTITY=${predecessor.identity}`],
+  }]);
   fs.appendFileSync(capture, "\n");
-  expect(() => deployReviewedImageGen(flags, options)).toThrow();
-  expect(calls).toEqual([]);
-});
+  const tampered = runRestore();
+  expect(tampered.status).not.toBe(0);
+  expect(tampered.deploys).toEqual([]);
+  fs.copyFileSync(path.join(rootDir, reviewed), capture);
+  fs.writeFileSync(identity, "deploy-999-1");
+  const wrongIdentity = runRestore();
+  expect(wrongIdentity.status).not.toBe(0);
+  expect(wrongIdentity.deploys).toEqual([]);
+}, 30_000);
 
 describe("production deployment contract", () => {
   it("checks the parsed Fly API hostname instead of URL substrings", () => {

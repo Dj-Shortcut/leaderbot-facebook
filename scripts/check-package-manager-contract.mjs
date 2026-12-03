@@ -118,7 +118,7 @@ export function validatePackageManagerContract(repoRoot = process.cwd()) {
       "deploy:gateway":
         'test -n "$FLY_GATEWAY_REVIEWED_IMAGE" && node scripts/validate-production-deployment.mjs --validate-target-enabled gateway && node scripts/validate-production-deployment.mjs --validate-rollback-image gateway "$FLY_GATEWAY_REVIEWED_IMAGE" && fly deploy --config fly.toml --strategy rolling --image "$FLY_GATEWAY_REVIEWED_IMAGE"',
       "deploy:image-gen":
-        'test -n "$FLY_IMAGE_GEN_REVIEWED_IMAGE" && node scripts/validate-production-deployment.mjs --validate-target-enabled image-gen && node scripts/validate-production-deployment.mjs --validate-rollback-image image-gen "$FLY_IMAGE_GEN_REVIEWED_IMAGE" && node scripts/deploy-reviewed-image-gen.mjs --image "$FLY_IMAGE_GEN_REVIEWED_IMAGE"',
+        'test -n "$FLY_IMAGE_GEN_REVIEWED_IMAGE" && node scripts/validate-production-deployment.mjs --validate-target-enabled image-gen && node scripts/validate-production-deployment.mjs --validate-rollback-image image-gen "$FLY_IMAGE_GEN_REVIEWED_IMAGE" && cd apps/image-gen && fly deploy --config fly.toml --strategy rolling --image "$FLY_IMAGE_GEN_REVIEWED_IMAGE"',
       "deploy:storage-proxy":
         'test -n "$FLY_STORAGE_PROXY_REVIEWED_IMAGE" && node scripts/validate-production-deployment.mjs --validate-target-enabled storage-proxy && node scripts/validate-production-deployment.mjs --validate-rollback-image storage-proxy "$FLY_STORAGE_PROXY_REVIEWED_IMAGE" && cd apps/image-gen/storage-proxy && fly deploy --config fly.toml --strategy rolling --image "$FLY_STORAGE_PROXY_REVIEWED_IMAGE"',
     })) {

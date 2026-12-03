@@ -749,15 +749,21 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
           FLY_IMAGE_GEN_REVIEWED_IMAGE: ${{ inputs.rollback_image }}
         run: |
-          if jq -e --arg image "$FLY_IMAGE_GEN_REVIEWED_IMAGE" '.apps["image-gen"].reviewedPageAuditMaterials|has($image)' deploy/production/apps.json >/dev/null; then
+          args=(--remote-only --yes --image-label "git-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --env "LEADERBOT_DEPLOYMENT_IDENTITY=deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          page_audit="$(jq -er --arg image "$FLY_IMAGE_GEN_REVIEWED_IMAGE" '
+            .apps["image-gen"] as $app | if $app.reviewedImage != $image then error("unreviewed target")
+            elif ($app.reviewedPageAuditMaterials // {} | has($image)) then "yes" else "no" end
+          ' deploy/production/apps.json)"
+          if [[ "$page_audit" == yes ]]; then
             umask 077
             exec 3>&2
             exec > "$RUNNER_TEMP/private-page-rollout.log" 2>&1
             trap 'echo "Private Page rollout process failed" >&3' ERR
+            node scripts/deploy-reviewed-image-gen.mjs --image "$FLY_IMAGE_GEN_REVIEWED_IMAGE" "${args[@]}"
+          else
+            npm run deploy:image-gen -- "${args[@]}"
           fi
-          args=(--remote-only --yes --image-label "git-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --env "LEADERBOT_DEPLOYMENT_IDENTITY=deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
-          npm run deploy:image-gen -- "${args[@]}"
 
       - name: Verify deployed image-gen drift
         timeout-minutes: 5
@@ -1040,6 +1046,8 @@ jobs:
           [[ "$prior_identity" =~ ^(none|deploy-[0-9]+-[0-9]+)$ ]]
           node scripts/validate-production-deployment.mjs \
             --validate-rollback-image image-gen "$rollback_image"
+          expected_restore="$(node scripts/validate-production-deployment.mjs --reviewed-restore-config image-gen "$rollback_image" "$prior_identity")"
+          cmp -s "$rollback_config" "$expected_restore"
           fly config validate --strict --config "$rollback_config"
           FLY_IMAGE_GEN_REVIEWED_IMAGE="$rollback_image" \
             npm run deploy:image-gen -- --remote-only --yes \
