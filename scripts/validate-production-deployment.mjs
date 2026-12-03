@@ -4055,6 +4055,9 @@ function validateTrustedArtifactWorkflow(rootDir) {
     ["https://leaderbot.live/attestations/owner-photo-pilot/v1", "must attest the pilot's exact source materials"],
     ['node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE"', "must authenticate the pilot predecessor"],
     ['bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"', "must compare the assembled pilot with its builder and reviewed predecessor"],
+    ["image-gen-v394-page-audit", "must offer the isolated Page audit build"],
+    ["https://leaderbot.live/attestations/v394-page-audit/v1", "must attest the Page audit source materials"],
+    ['bash scripts/check-v394-page-audit-image.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$ARTIFACT_CONTEXT"', "must verify the published Page audit distribution"],
     ["gateway-runtime", "must offer the trusted gateway runtime target"],
     ['test "$GITHUB_REF" = "refs/heads/main"', "must require main"],
     ["environment: production", "must use the protected environment"],
@@ -4291,7 +4294,7 @@ function validateTrustedArtifactWorkflow(rootDir) {
     occurrenceCount(
       workflow,
       "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4",
-    ) !== 4 || occurrenceCount(workflow, "uses: actions/attest@") !== 4
+    ) !== 5 || occurrenceCount(workflow, "uses: actions/attest@") !== 5
   ) {
     fail(`${TRUSTED_ARTIFACT_WORKFLOW_PATH} must pin every attestation step`);
   }

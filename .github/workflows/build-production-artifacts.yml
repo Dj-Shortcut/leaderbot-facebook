@@ -13,6 +13,7 @@ on:
           - image-gen-bridge
           - image-gen-runtime
           - image-gen-owner-photo-pilot
+          - image-gen-v394-page-audit
           - storage-proxy
 
 permissions:
@@ -91,6 +92,20 @@ jobs:
           pnpm --dir "$pilot" check
           pnpm --dir "$pilot" test
 
+      - name: Read the pinned private source within the protected environment
+        if: inputs.target == 'image-gen-v394-page-audit'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: Dj-Shortcut/leaderbot-v2
+          ref: ca20322a1105b570eaacc7aecb7e4d35241fff8c
+          token: ${{ secrets.LEADERBOT_V2_SOURCE_READ }}
+          path: reviewed-v2
+          persist-credentials: false
+
+      - name: Prove and compile the private v394 Page audit before registry access
+        if: inputs.target == 'image-gen-v394-page-audit'
+        uses: ./.github/actions/build-v394-page-audit
+
       - name: Install exact verified flyctl
         timeout-minutes: 3
         shell: bash
@@ -163,6 +178,15 @@ jobs:
               schema_maximum="0018_credit_checkout_reservation"
               base_image="$(jq -er .baseImage deploy/production/owner-photo-pilot/source.json)"
               ;;
+            image-gen-v394-page-audit)
+              app="leaderbot-fb-image-gen"
+              context="$RUNNER_TEMP/v394-page-audit/image"
+              dockerfile="deploy/production/v394-page-audit/Dockerfile"
+              kind="runtime"
+              schema_minimum="0018_credit_checkout_reservation"
+              schema_maximum="0018_credit_checkout_reservation"
+              base_image="$(jq -er .baseImage deploy/production/v394-page-audit/source.json)"
+              ;;
             storage-proxy)
               app="leaderbot-storage-proxy"
               context="apps/image-gen/storage-proxy"
@@ -228,6 +252,19 @@ jobs:
           base_commit="$(jq -er .baseCommit deploy/production/owner-photo-pilot/source.json)"
           test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ARTIFACT_BASE_IMAGE")" = "$base_commit"
 
+      - name: Authenticate v394 and verify the assembled Page audit image before push
+        if: inputs.target == 'image-gen-v394-page-audit'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker pull "$ARTIFACT_BASE_IMAGE"
+          node scripts/verify-production-artifact-attestation.mjs image-gen "$ARTIFACT_BASE_IMAGE" >/dev/null
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ARTIFACT_BASE_IMAGE")" = "$(jq -er .baseCommit deploy/production/v394-page-audit/source.json)"
+          docker buildx build --platform linux/amd64 --load --target runtime \
+            --build-arg "AUDIT_BASE_IMAGE=$ARTIFACT_BASE_IMAGE" --build-arg "SOURCE_REVISION=$GITHUB_SHA" \
+            --file "$ARTIFACT_DOCKERFILE" --tag local-v394-page-audit "$ARTIFACT_CONTEXT"
+          bash scripts/check-v394-page-audit-image.sh "$ARTIFACT_BASE_IMAGE" local-v394-page-audit "$GITHUB_SHA" "$ARTIFACT_CONTEXT"
+
       - name: Build and push exact artifact
         id: image
         run: |
@@ -241,6 +278,8 @@ jobs:
           )
           if [[ "$ARTIFACT_DOCKERFILE" = "deploy/production/owner-photo-pilot/Dockerfile" ]]; then
             args+=(--build-arg "PILOT_BASE_IMAGE=$ARTIFACT_BASE_IMAGE")
+          elif [[ "$ARTIFACT_DOCKERFILE" = "deploy/production/v394-page-audit/Dockerfile" ]]; then
+            args+=(--build-arg "AUDIT_BASE_IMAGE=$ARTIFACT_BASE_IMAGE")
           fi
           if [[ -n "$ARTIFACT_DOCKERFILE" ]]; then
             args+=(--file "$ARTIFACT_DOCKERFILE")
@@ -378,7 +417,7 @@ jobs:
           fi
 
       - name: Prove runtime refuses pre-credit schemas and accepts exact 0018
-        if: inputs.target == 'image-gen-runtime' || inputs.target == 'image-gen-owner-photo-pilot'
+        if: inputs.target == 'image-gen-runtime' || inputs.target == 'image-gen-owner-photo-pilot' || inputs.target == 'image-gen-v394-page-audit'
         run: |
           docker run --rm "$ARTIFACT_IMAGE" timeout -k 1s 1s true
           docker run --rm --entrypoint node "$ARTIFACT_IMAGE" --check /app/dist/index.cjs
@@ -437,6 +476,10 @@ jobs:
             --file "$ARTIFACT_DOCKERFILE" --output "type=tar,dest=$builder_tar" "$ARTIFACT_CONTEXT"
           bash scripts/check-owner-pilot-distribution.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$builder_tar"
 
+      - name: Verify the published Page audit paths and exact bundle checksums
+        if: inputs.target == 'image-gen-v394-page-audit'
+        run: bash scripts/check-v394-page-audit-image.sh "$ARTIFACT_BASE_IMAGE" "$ARTIFACT_IMAGE" "$GITHUB_SHA" "$ARTIFACT_CONTEXT"
+
       - name: Remove registry credential before attestation
         if: always()
         run: docker logout registry.fly.io
@@ -458,6 +501,17 @@ jobs:
           subject-digest: ${{ steps.image.outputs.digest }}
           predicate-type: https://leaderbot.live/attestations/owner-photo-pilot/v1
           predicate-path: deploy/production/owner-photo-pilot/source.json
+          push-to-registry: false
+
+      - name: Attest the v394 Page audit materials
+        if: inputs.target == 'image-gen-v394-page-audit'
+        id: audit-material
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: registry.fly.io/${{ steps.contract.outputs.app }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          predicate-type: https://leaderbot.live/attestations/v394-page-audit/v1
+          predicate-path: deploy/production/v394-page-audit/source.json
           push-to-registry: false
 
       - name: Create bridge-material predicate
@@ -517,6 +571,7 @@ jobs:
           PROVENANCE_ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
           PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
           PILOT_BUNDLE: ${{ steps.pilot-material.outputs.bundle-path }}
+          AUDIT_BUNDLE: ${{ steps.audit-material.outputs.bundle-path }}
           BRIDGE_ATTESTATION_ID: ${{ steps.bridge-material.outputs.attestation-id }}
           BRIDGE_ATTESTATION_URL: ${{ steps.bridge-material.outputs.attestation-url }}
           BRIDGE_BUNDLE: ${{ steps.bridge-material.outputs.bundle-path }}
@@ -527,6 +582,10 @@ jobs:
           output="$RUNNER_TEMP/leaderbot-production-artifact"
           mkdir -p "$output"
           cp "$PROVENANCE_BUNDLE" "$output/provenance.json"
+          if [[ -n "$AUDIT_BUNDLE" ]]; then
+            cp "$AUDIT_BUNDLE" "$output/v394-page-audit.json"
+            cp "$RUNNER_TEMP/v394-page-audit/image/SHA256SUMS" "$output/v394-page-audit-SHA256SUMS"
+          fi
           if [[ -n "$PILOT_BUNDLE" ]]; then
             cp "$PILOT_BUNDLE" "$output/owner-photo-pilot.json"
           fi

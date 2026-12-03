@@ -1,0 +1,43 @@
+name: Prove and build the private v394 Page audit
+description: Test the exact approved sources and build the two isolated application outputs.
+runs:
+  using: composite
+  steps:
+    - name: Prepare and prove the exact candidate before registry access
+      shell: bash
+      run: |
+        set -euo pipefail
+        v2="$GITHUB_WORKSPACE/reviewed-v2"
+        out="$RUNNER_TEMP/v394-page-audit"
+        # Private source snippets can appear in diagnostics. Only a fixed stage
+        # name is emitted. Keep full build output off public logs and artifacts.
+        umask 077
+        exec 3>&1
+        exec > "$RUNNER_TEMP/private-v394-page-build.log" 2>&1
+        stage="source reconstruction"
+        trap 'echo "Page audit failed in $stage" >&3' ERR
+        node scripts/prepare-v394-page-audit.mjs "$v2" "$out"
+        native="$out/base/apps/image-gen"
+        candidate="$out/candidate/apps/image-gen"
+        stage="v394 dependency audit"
+        pnpm --dir "$candidate" audit --audit-level=moderate
+        pnpm --dir "$candidate" install --frozen-lockfile
+        stage="v394 static and unit checks"
+        pnpm --dir "$candidate" lint
+        LINT_BASE_REF=HEAD pnpm --dir "$candidate" lint:server:release
+        pnpm --dir "$candidate" check
+        pnpm --dir "$candidate" test
+        ln -s "$candidate/node_modules" "$native/node_modules"
+        # This native v394 build uses only its audited, frozen esbuild toolchain.
+        # Avoid installing unrelated Worker development tools from the v2 checkout.
+        node -e 'const fs=require("node:fs"); const declared=require(process.argv[1]).packages["node_modules/esbuild"].version; if(declared!==require(process.argv[2]).version) throw Error("v2 and native esbuild versions differ");' "$v2/package-lock.json" "$candidate/node_modules/esbuild/package.json"
+        ln -s "$candidate/node_modules" "$v2/node_modules"
+        stage="operator, ingress and compilation"
+        (cd "$v2" && node --test test/operator-page-auth.test.mjs test/v394-page-auth.test.mjs)
+        (cd "$native" && node --import tsx "$v2/scripts/cutover/v394-page-auth-smoke.mjs")
+        node "$v2/scripts/cutover/rehearse-v394-page-auth.mjs" "$out/base"
+        mkdir -p "$out/image"
+        pnpm --dir "$candidate" exec esbuild server/_core/index.ts --platform=node --bundle --format=cjs --external:vite --outfile="$out/image/index.cjs"
+        node "$v2/scripts/cutover/build-fly-bound-proof.mjs" "$out/base" "$out/image/leaderbot-page-audit.mjs" --operator-callback
+        (cd "$out/image" && node --check index.cjs && node --check leaderbot-page-audit.mjs && sha256sum index.cjs leaderbot-page-audit.mjs > SHA256SUMS)
+        echo "Private Page audit checks and both builds passed." >&3

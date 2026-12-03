@@ -1,0 +1,60 @@
+name: Private Page audit release recipe
+on:
+  pull_request:
+    paths:
+      - '.github/actions/build-v394-page-audit/**'
+      - '.github/workflows/v394-page-audit.yml'
+      - '.github/workflows/build-production-artifacts.yml'
+      - 'deploy/production/v394-page-audit/**'
+      - 'scripts/prepare-v394-page-audit.mjs'
+      - 'scripts/check-v394-page-audit-image.sh'
+  push:
+    branches: [main]
+    paths:
+      - '.github/actions/build-v394-page-audit/**'
+      - '.github/workflows/v394-page-audit.yml'
+      - '.github/workflows/build-production-artifacts.yml'
+      - 'deploy/production/v394-page-audit/**'
+      - 'scripts/prepare-v394-page-audit.mjs'
+      - 'scripts/check-v394-page-audit-image.sh'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    name: Verify the v394 Page audit release recipe
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the pinned base and audited patch inputs
+        run: |
+          set -euo pipefail
+          recipe=deploy/production/v394-page-audit/source.json
+          base="$(jq -er .baseCommit "$recipe")"
+          test "$(git rev-parse "$base:apps/image-gen")" = "$(jq -er .baseTree "$recipe")"
+          test "$(sha256sum deploy/production/owner-photo-pilot/dependencies.patch | cut -d ' ' -f1)" = "$(jq -er .dependenciesPatchSha256 "$recipe")"
+          test "$(git cat-file -t "$(jq -er .clockTestBlob "$recipe")")" = blob
+      - name: Prove the allowlist against two local fixture images
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/page-fixture"
+          cd "$RUNNER_TEMP/page-fixture"
+          docker build --platform linux/amd64 --tag audit-fixture-base - <<'DOCKER'
+          FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43
+          WORKDIR /app
+          RUN mkdir dist && echo 'void 0' > dist/index.cjs && echo 'must persist' > preserved.txt
+          DOCKER
+          echo 'void 1' > index.cjs
+          echo 'export const fixture=true' > leaderbot-page-audit.mjs
+          sha256sum index.cjs leaderbot-page-audit.mjs > SHA256SUMS
+          docker build --platform linux/amd64 --build-arg AUDIT_BASE_IMAGE=audit-fixture-base \
+            --build-arg SOURCE_REVISION="$GITHUB_SHA" --tag audit-fixture \
+            --file "$GITHUB_WORKSPACE/deploy/production/v394-page-audit/Dockerfile" .
+          check="$GITHUB_WORKSPACE/scripts/check-v394-page-audit-image.sh"
+          bash "$check" audit-fixture-base audit-fixture "$GITHUB_SHA" .
+          echo 'void 2' > index.cjs
+          sha256sum index.cjs leaderbot-page-audit.mjs > SHA256SUMS
+          if bash "$check" audit-fixture-base audit-fixture "$GITHUB_SHA" .; then exit 1; fi
