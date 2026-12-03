@@ -4050,6 +4050,10 @@ function validateTrustedArtifactWorkflow(rootDir) {
   }
   for (const [needle, message] of [
     ["workflow_dispatch:", "must be manually dispatched"],
+    ["node scripts/prepare-ordinary-messenger-handoff.mjs prepare", "must reconstruct the ordinary adapter source"],
+    ["node scripts/prepare-ordinary-messenger-handoff.mjs check-live", "must bind the ordinary adapter to the active predecessor"],
+    ["bash scripts/check-ordinary-messenger-image.sh", "must compare the ordinary server bundle with its build and predecessor"],
+    ["https://leaderbot.live/attestations/ordinary-messenger-handoff/v1", "must attest the ordinary adapter materials"],
     ["node scripts/prepare-owner-photo-pilot.mjs", "must reconstruct the pilot from its reviewed predecessor"],
     ['pnpm --dir "$pilot" audit --audit-level=moderate', "must audit the pilot's own dependency tree"],
     ["https://leaderbot.live/attestations/owner-photo-pilot/v1", "must attest the pilot's exact source materials"],
@@ -4291,7 +4295,7 @@ function validateTrustedArtifactWorkflow(rootDir) {
     occurrenceCount(
       workflow,
       "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4",
-    ) !== 4 || occurrenceCount(workflow, "uses: actions/attest@") !== 4
+    ) !== 5 || occurrenceCount(workflow, "uses: actions/attest@") !== 5
   ) {
     fail(`${TRUSTED_ARTIFACT_WORKFLOW_PATH} must pin every attestation step`);
   }

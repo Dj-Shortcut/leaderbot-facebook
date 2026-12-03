@@ -1,0 +1,2 @@
+// The exact v394 queue owns this type in its original module.
+export type { WebhookIngressSubject } from "./webhookIngressQueue";

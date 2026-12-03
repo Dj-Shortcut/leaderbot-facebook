@@ -44,9 +44,7 @@ subscription, and OpenClaw state safely. See
   [openclaw-facebook-messenger](https://github.com/Dj-Shortcut/openclaw-facebook-messenger).
 - `deploy/fly-gateway`: legacy personal OpenClaw gateway; retirement-only.
 
-New Leaderbot product work belongs in `apps/image-gen`. Do not route the owner
-bot through OpenClaw or add commercial features to the root plugin. The retained
-root package stays buildable until its remaining retirement gates are completed.
+Develop the Cloudflare Worker, Messenger conversations, media, shared contracts and public web pages in [leaderbot-v2](https://github.com/Dj-Shortcut/leaderbot-v2). This repository still owns the live Fly callback, its existing data and protected releases. Make compatibility, recovery and migration changes here until those responsibilities transfer. The gateway and standalone OpenClaw plugin retain their own lifecycle.
 
 ### Dependency ownership
 

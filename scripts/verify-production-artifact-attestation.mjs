@@ -17,6 +17,7 @@ const OWNER_ID = "78924184";
 const WORKFLOW = ".github/workflows/build-production-artifacts.yml";
 const SOURCE_REF = "refs/heads/main";
 const PILOT_PREDICATE = "https://leaderbot.live/attestations/owner-photo-pilot/v1";
+const ORDINARY_PREDICATE = "https://leaderbot.live/attestations/ordinary-messenger-handoff/v1";
 const SLSA_PREDICATE = "https://slsa.dev/provenance/v1";
 const BRIDGE_PREDICATE = "https://leaderbot.live/attestations/migration-bridge/v1";
 const reject = () => {
@@ -52,7 +53,16 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
   if (![REPOSITORY, HISTORICAL_REPOSITORY].includes(repository)) reject();
   const predicateType = options.predicateType ?? SLSA_PREDICATE;
   const pilotMaterials = app.reviewedOwnerPhotoPilotMaterials?.[image];
-  if (predicateType === PILOT_PREDICATE) {
+  const ordinaryMaterials = app.reviewedOrdinaryMessengerMaterials?.[image];
+  if (pilotMaterials && ordinaryMaterials) reject();
+  if (predicateType === ORDINARY_PREDICATE) {
+    if (target !== "image-gen" || kind !== "runtime" || repository !== REPOSITORY ||
+        !ordinaryMaterials || ordinaryMaterials.ffmpegVersion !== "8.1.4-r0" ||
+        !/^deploy-[0-9]+-[0-9]+$/.test(ordinaryMaterials.baseDeployment) ||
+        !Number.isSafeInteger(ordinaryMaterials.baseReleaseVersion) || ordinaryMaterials.baseReleaseVersion < 1 ||
+        !/^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(ordinaryMaterials.baseImage) ||
+        ![ordinaryMaterials.baseCommit, ordinaryMaterials.baseTree, ordinaryMaterials.candidateTree].every(value => /^[a-f0-9]{40}$/.test(value))) reject();
+  } else if (predicateType === PILOT_PREDICATE) {
     if (target !== "image-gen" || kind !== "runtime" || repository !== REPOSITORY ||
         !pilotMaterials || pilotMaterials.ffmpegVersion !== "8.1.4-r0" ||
         !/^registry\.fly\.io\/leaderbot-fb-image-gen@sha256:[a-f0-9]{64}$/.test(pilotMaterials.baseImage) ||
@@ -69,6 +79,7 @@ export function reviewedAttestationPolicy(target, image, options = {}) {
     repository,
     predicateType,
     pilotMaterials,
+    ordinaryMaterials,
     workflow: `https://github.com/${repository}/${WORKFLOW}@${SOURCE_REF}`,
   };
 }
@@ -92,6 +103,7 @@ export function validateVerifiedAttestations(results, policy) {
       certificate.buildSignerURI !== policy.workflow ||
       certificate.buildSignerDigest !== policy.sourceCommit ||
       verified.statement?.predicateType !== policy.predicateType ||
+      (policy.predicateType === ORDINARY_PREDICATE && !isDeepStrictEqual(verified.statement.predicate, policy.ordinaryMaterials)) ||
       (policy.predicateType === PILOT_PREDICATE && !isDeepStrictEqual(verified.statement.predicate, policy.pilotMaterials)) ||
       !Array.isArray(verified.statement?.subject) ||
       !verified.statement.subject.some(
@@ -144,6 +156,9 @@ export function verifyProductionArtifactAttestation(target, image, options = {})
     const results = validateVerifiedAttestations(JSON.parse(output), policy);
     if (policy.predicateType === SLSA_PREDICATE && policy.pilotMaterials) {
       verifyProductionArtifactAttestation(target, image, { ...options, predicateType: PILOT_PREDICATE });
+    }
+    if (policy.predicateType === SLSA_PREDICATE && policy.ordinaryMaterials) {
+      verifyProductionArtifactAttestation(target, image, { ...options, predicateType: ORDINARY_PREDICATE });
     }
     return results;
   } catch {

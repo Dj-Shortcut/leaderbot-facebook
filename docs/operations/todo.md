@@ -1,6 +1,6 @@
 # Leaderbot production outcomes
 
-This is the only source of truth for open product and production work. It is
+Track the deployed Fly service here. Track new product work and the production handoff in the [v2 checklist](https://github.com/Dj-Shortcut/leaderbot-v2/blob/main/README.md). It is
 not an incident archive: completed deployment transcripts belong in Git history
 or a dedicated incident record and should be summarized here only when they
 change an open gate.
@@ -10,6 +10,8 @@ verified; photo assistant and paid-image repair deployed; old-output recovery pe
 Last state reset: **2026-08-27**.
 
 ## Owner-only Cloudflare migration pilot
+
+- [ ] Build and attest the ordinary Messenger adapter on the settled v394 release, review the actual digest for promotion, then confirm a real button click through the existing Fly callback. [Ordinary adapter recipe](../../deploy/production/ordinary-messenger-handoff/README.md)
 
 - [ ] Review the [isolated source and build recipe](../../deploy/production/owner-photo-pilot/README.md), clear its own dependency audit, and verify the staging receiver before entering the protected build and separate promotion. The synthetic photo and quote pilot remains unactivated.
 

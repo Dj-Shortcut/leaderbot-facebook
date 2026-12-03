@@ -2,15 +2,24 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const recipe = path.join(root, "deploy/production/owner-photo-pilot");
 const policy = JSON.parse(readFileSync(path.join(recipe,"source.json"), "utf8"));
 const current = JSON.parse(readFileSync(path.join(root,"deploy/production/apps.json"), "utf8")).apps["image-gen"];
 const target = process.argv[2] && path.resolve(process.argv[2]);
-if (!target || process.argv.length !== 3 || existsSync(target))
+const rehearsePublished = process.argv[3] === "--rehearse-published" && process.argv.length === 4;
+if (!target || (process.argv.length !== 3 && !rehearsePublished) || existsSync(target))
   throw new Error("Provide one new, empty destination path that does not exist.");
-if (current.reviewedSourceCommit !== policy.baseCommit || current.reviewedImage !== policy.baseImage)
+const reviewedBase = current.reviewedSourceCommit === policy.baseCommit && current.reviewedImage === policy.baseImage;
+const exactPublishedPilot = rehearsePublished &&
+  current.reviewedRollbackImages?.includes(policy.baseImage) &&
+  current.reviewedRollbackSourceCommits[policy.baseImage] === policy.baseCommit &&
+  Object.entries(current.reviewedOwnerPhotoPilotMaterials ?? {}).some(([digest, recorded]) =>
+    (digest === current.reviewedImage || current.reviewedRollbackImages.includes(digest)) &&
+    isDeepStrictEqual(recorded, policy));
+if (!reviewedBase && !exactPublishedPilot)
   throw new Error("The project no longer reviews this exact production predecessor.");
 
 function git(cwd, ...args) {

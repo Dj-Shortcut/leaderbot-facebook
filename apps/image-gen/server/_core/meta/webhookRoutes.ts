@@ -198,6 +198,27 @@ export function registerMetaWebhookRoutes(app: express.Express): void {
       throw error;
     }
 
+    if (req.get("x-leaderbot-select") || process.env.INGRESS_REQUIRE_ROUTER) {
+      try {
+        // The normal raw-body middleware has already verified Meta's original
+        // delivery signature. The independent proof selects a single queue item.
+        const { selectedIngress, routerRequired } = await import("./cutover-selection.mjs");
+        const required = routerRequired(process.env.INGRESS_REQUIRE_ROUTER);
+        if (required && process.env.NODE_ENV === "production" && process.env.LEADERBOT_CUTOVER_PAGE_ID !== "999479546582047") {
+          throw new Error("invalid-cutover-production-page");
+        }
+        req.body = await selectedIngress(req.body, {get: (name: string) => req.get(name) ?? null}, {
+          secret: process.env.INGRESS_SELECTOR_SECRET,
+          owner: "fly",
+          page: process.env.LEADERBOT_CUTOVER_PAGE_ID,
+          required,
+        });
+      } catch {
+        res.sendStatus(403);
+        return;
+      }
+    }
+
     safeLog("messenger_webhook_post_delivery_received");
     if (!isWebhookIngressQueueEnabled()) {
       if (process.env.NODE_ENV === "production") {

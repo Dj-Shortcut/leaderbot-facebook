@@ -1,3 +1,8 @@
+import {
+  deliverV2Handoff,
+  isV2Handoff,
+  makeV2Handoff,
+} from "./v2MessengerHandoff";
 import { createHash, randomUUID } from "node:crypto";
 import {
   ensureRedisReady,
@@ -325,7 +330,8 @@ function hasExactWebhookIngressPrivacyScope(
 }
 
 async function createFacebookIngressDeliveries(
-  payload: unknown
+  payload: unknown,
+  selectDestination = false
 ): Promise<WebhookIngressUnit[]> {
   if (!payload || typeof payload !== "object") return [];
   const entries = (payload as { entry?: unknown; object?: unknown }).entry;
@@ -389,9 +395,17 @@ async function createFacebookIngressDeliveries(
         }
         throw error;
       }
+      const subject = { ...ownership, userKey, privacyEpoch };
+      const handoff = selectDestination
+        ? await makeV2Handoff(messengerEvent, subject)
+        : undefined;
+      const originalPayload = { object, entry: [{ ...entry, messaging: [event] }] };
+      // Settle Fly's own receipts first. The canary copy never claims their replay slot.
+      if (handoff && messengerEvent.delivery)
+        deliveries.push({ payload: originalPayload, subjects: [subject] });
       deliveries.push({
-        payload: { object, entry: [{ ...entry, messaging: [event] }] },
-        subjects: [{ ...ownership, userKey, privacyEpoch }],
+        payload: handoff ?? originalPayload,
+        subjects: [subject],
       });
     }
   }
@@ -606,6 +620,10 @@ async function processQueuedWebhookDelivery(
     throw new Error("Meta webhook delivery privacy scope is unavailable");
   }
   const subject = delivery.subjects[0];
+  if (delivery.channel === "facebook" && isV2Handoff(delivery.payload)) {
+    await deliverV2Handoff(delivery.payload, subject);
+    return;
+  }
   if (delivery.channel === "whatsapp") {
     const events = extractWhatsAppEvents(delivery.payload);
     const event = events[0];
@@ -746,7 +764,7 @@ export async function enqueueWebhookIngressDelivery(
 ): Promise<void> {
   const units =
     channel === "facebook"
-      ? await createFacebookIngressDeliveries(payload)
+      ? await createFacebookIngressDeliveries(payload, true)
       : await createWhatsAppIngressDeliveries(payload);
   for (const unit of units) {
     const persist = () =>

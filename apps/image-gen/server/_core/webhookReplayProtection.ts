@@ -627,6 +627,25 @@ export async function claimWebhookReplayKey(key: string): Promise<boolean> {
   return result === "OK";
 }
 
+/** The shared Redis SET NX keeps a repeated handoff from entering the old bot on rollback. */
+export async function claimV2Handoff(
+  key: string,
+  scopeHash: string
+): Promise<boolean> {
+  const redis = await getRedisClient();
+  const slot = toRedisReplayKey(key);
+  const owner = `v2-handoff:${scopeHash}`;
+  return (
+    (await redis.set(
+      slot,
+      owner,
+      "EX",
+      Math.max(getReplayTtlSeconds(), 7 * 86400),
+      "NX"
+    )) === "OK" || (await redis.get(slot)) === owner
+  );
+}
+
 export async function claimWhatsAppWebhookReplayLeaseWithDeps(input: {
   key: string;
   deps: WhatsAppWebhookReplayDeps;
