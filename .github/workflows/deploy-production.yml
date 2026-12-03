@@ -736,6 +736,12 @@ jobs:
           DATABASE_PROVISIONER_URL: ${{ secrets.IMAGE_GEN_DATABASE_PROVISIONER_URL }}
         run: node scripts/image-gen-credit-test-proof.mjs consume
 
+      - name: Check the reviewed consent window before deployment
+        env:
+          FLY_IMAGE_GEN_REVIEWED_IMAGE: ${{ inputs.rollback_image }}
+        run: |
+          node --input-type=module -e 'import { verifyPageAuditRolloutWindow } from "./scripts/validate-production-deployment.mjs"; verifyPageAuditRolloutWindow(process.env.FLY_IMAGE_GEN_REVIEWED_IMAGE)'
+
       - name: Deploy reviewed image-gen config
         id: deploy
         timeout-minutes: 35
@@ -743,7 +749,12 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
           FLY_IMAGE_GEN_REVIEWED_IMAGE: ${{ inputs.rollback_image }}
         run: |
-          node --input-type=module -e 'import { verifyPageAuditRolloutWindow } from "./scripts/validate-production-deployment.mjs"; verifyPageAuditRolloutWindow(process.env.FLY_IMAGE_GEN_REVIEWED_IMAGE)'
+          if jq -e --arg image "$FLY_IMAGE_GEN_REVIEWED_IMAGE" '.apps["image-gen"].reviewedPageAuditMaterials|has($image)' deploy/production/apps.json >/dev/null; then
+            umask 077
+            exec 3>&2
+            exec > "$RUNNER_TEMP/private-page-rollout.log" 2>&1
+            trap 'echo "Private Page rollout process failed" >&3' ERR
+          fi
           args=(--remote-only --yes --image-label "git-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --env "LEADERBOT_DEPLOYMENT_IDENTITY=deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
           npm run deploy:image-gen -- "${args[@]}"
@@ -859,7 +870,7 @@ jobs:
           fi
 
       - name: Capture bounded image-gen startup diagnostics
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 2
         shell: bash
         env:
@@ -1001,7 +1012,7 @@ jobs:
           exit 0
 
       - name: Upload image-gen startup diagnostics
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -1011,11 +1022,18 @@ jobs:
           retention-days: 30
 
       - name: Restore captured image-gen release
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 35
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
+          REQUESTED_IMAGE: ${{ inputs.rollback_image }}
         run: |
+          if jq -e --arg image "$REQUESTED_IMAGE" '.apps["image-gen"].reviewedPageAuditMaterials|has($image)' deploy/production/apps.json >/dev/null; then
+            umask 077
+            exec 3>&2
+            exec > "$RUNNER_TEMP/private-page-restore.log" 2>&1
+            trap 'echo "Private Page recovery process failed" >&3' ERR
+          fi
           rollback_image="$(cat "$RUNNER_TEMP/leaderbot-release/rollback-image.txt")"
           rollback_config="$RUNNER_TEMP/leaderbot-release/before.fly.toml"
           prior_identity="$(cat "$RUNNER_TEMP/leaderbot-release/rollback-identity.txt")"
@@ -1035,7 +1053,7 @@ jobs:
           done < <(jq -er '.[] | [.process, .count] | @tsv' <<<"$scale_plan")
 
       - name: Verify restored image-gen release
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 6
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
@@ -1058,7 +1076,7 @@ jobs:
           jq -e '.ok == true' "$ready_body"
 
       - name: Record deployed release
-        if: always() && steps.deploy.outcome != 'skipped'
+        if: always() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
         run: |

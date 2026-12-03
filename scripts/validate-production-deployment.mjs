@@ -278,9 +278,9 @@ function tableAssignments(tables, tableName) {
 }
 
 // A protected rollout can wait for approvals after its config was reviewed.
-export function verifyPageAuditRolloutWindow(image, { rootDir = process.cwd(), now = Date.now() } = {}) {
+export function verifyPageAuditRolloutWindow(image, { rootDir = process.cwd(), configPath, now = Date.now() } = {}) {
   const app = loadProductionManifest(rootDir).apps["image-gen"];
-  const env = tableAssignments(readTomlTables(fs.readFileSync(path.join(rootDir, app.config), "utf8")), "env");
+  const env = tableAssignments(readTomlTables(fs.readFileSync(configPath ?? path.join(rootDir, app.config), "utf8")), "env");
   const start = env.LEADERBOT_PAGE_AUTH_REVIEW_UTC;
   const end = env.LEADERBOT_PAGE_AUTH_END_UTC;
   if (start === undefined && end === undefined) return;
@@ -2210,7 +2210,7 @@ export function getReviewedRestoreConfig(
   return getReviewedRollbackConfig(target, image, rootDir);
 }
 
-function assertReviewedRestoreConfigCopy(
+export function assertReviewedRestoreConfigCopy(
   target,
   image,
   identity,
@@ -9133,6 +9133,10 @@ export function validateProductionRepository(rootDir = process.cwd()) {
       fail(
         "gateway deploy script must pass exactly one reviewed immutable image",
       );
+    }
+    if (target === "image-gen" && !packageJson.scripts[app.deployScript].endsWith(
+      '&& node scripts/deploy-reviewed-image-gen.mjs --image "$FLY_IMAGE_GEN_REVIEWED_IMAGE"')) {
+      fail("image-gen must recheck the consent clock at the actual Fly process boundary");
     }
     if (app.strategy !== "rolling") {
       fail(`${target} must use the reviewed rolling deployment strategy`);

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { checkMetaCallbacks } from "./check-meta-callbacks.mjs";
 import { checkProductionDeployNoop } from "./check-production-deploy-noop.mjs";
+import { deployReviewedImageGen } from "./deploy-reviewed-image-gen.mjs";
 import {
   allowsStorageProxyFirstTrustedBootstrapRestore,
   checkLiveFlyDrift,
@@ -1288,6 +1289,69 @@ it("rejects a stale or premature consent window before the protected image updat
   for (const now of [start - 1, end, Number.NaN]) expect(() => verifyPageAuditRolloutWindow(image, { now })).toThrow();
   expect(() => verifyPageAuditRolloutWindow("unreviewed", { now: start })).toThrow();
 });
+it("calls Fly only before the reviewed window ends and preserves its exit status", () => {
+  const rootDir = createRepositoryFixture({ boundedTest: true });
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(rootDir, "deploy/production/apps.json"), "utf8"),
+  );
+  const app = manifest.apps["image-gen"];
+  const image = app.reviewedImage;
+  const config = fs.readFileSync(path.join(rootDir, app.config), "utf8");
+  const end = Date.parse(/^\s*LEADERBOT_PAGE_AUTH_END_UTC = "([^"]+)"$/m.exec(config)[1]);
+  const calls = [];
+  const run = (...args) => {
+    calls.push(args);
+    return { status: 17 };
+  };
+  const flags = ["--remote-only", "--yes", "--image-label", "fixture-review"];
+  let rejections = 0;
+  const options = { rootDir, image, run, onWindowRejected: () => { rejections++; } };
+  const ready = deployReviewedImageGen(flags, { ...options, now: () => end - 1 });
+  expect(ready).toBe(17);
+  expect(rejections).toBe(0);
+  expect(calls).toEqual([[
+    "fly",
+    ["deploy", "--config", "fly.toml", "--strategy", "rolling", "--image", image, ...flags],
+    { cwd: path.join(rootDir, "apps/image-gen"), stdio: "inherit" },
+  ]]);
+
+  calls.length = 0;
+  expect(() => deployReviewedImageGen(flags, { ...options, now: () => end }))
+    .toThrow("currently open UTC window");
+  expect(calls).toEqual([]);
+  expect(rejections).toBe(1);
+});
+
+it("restores the reviewed closed predecessor after expiry and rejects a one-byte config change", () => {
+  const rootDir = createRepositoryFixture({ boundedTest: true });
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(rootDir, "deploy/production/apps.json"), "utf8"),
+  );
+  const predecessor = manifest.apps["image-gen"].reviewedSettledPredecessor;
+  const capture = path.join(rootDir, "before.fly.toml");
+  fs.copyFileSync(path.join(rootDir, predecessor.path), capture);
+  const flags = [
+    "--remote-only", "--yes", "--config", capture,
+    "--image-label", "rollback-1-1", "--env", `LEADERBOT_DEPLOYMENT_IDENTITY=${predecessor.identity}`,
+  ];
+  const calls = [];
+  const options = {
+    rootDir, image: predecessor.image, now: () => Date.UTC(2100, 0, 1),
+    run: (...args) => { calls.push(args); return { status: 0 }; },
+  };
+  expect(deployReviewedImageGen(flags, options)).toBe(0);
+  expect(calls).toEqual([[
+    "fly",
+    ["deploy", "--config", "fly.toml", "--strategy", "rolling", "--image", predecessor.image, ...flags],
+    { cwd: path.join(rootDir, "apps/image-gen"), stdio: "inherit" },
+  ]]);
+
+  calls.length = 0;
+  fs.appendFileSync(capture, "\n");
+  expect(() => deployReviewedImageGen(flags, options)).toThrow();
+  expect(calls).toEqual([]);
+});
+
 describe("production deployment contract", () => {
   it("checks the parsed Fly API hostname instead of URL substrings", () => {
     expect(
