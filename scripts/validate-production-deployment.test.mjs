@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { checkMetaCallbacks } from "./check-meta-callbacks.mjs";
 import { checkProductionDeployNoop } from "./check-production-deploy-noop.mjs";
+import { deployReviewedImageGen } from "./deploy-reviewed-image-gen.mjs";
 import {
   allowsStorageProxyFirstTrustedBootstrapRestore,
   checkLiveFlyDrift,
@@ -29,6 +30,7 @@ import {
   validateReviewedImage,
   validateReviewedArtifactSchemaPhase,
   validateReviewedRollbackImage,
+  verifyPageAuditRolloutWindow,
   verifyReviewedArtifactCi,
   verifyDeploymentCandidate,
   verifySettledBaseline,
@@ -1280,6 +1282,110 @@ function storageProxyLegacyBootstrapFlyState(image, mutate = () => {}) {
   };
 }
 
+it("rejects a stale or premature consent window before the protected image update", () => {
+  const image = "registry.fly.io/leaderbot-fb-image-gen@sha256:c5219ed243a5b3e412adee0929726334ad56d0aac345c6b61d360298d955a729";
+  const start = Date.parse("2026-12-03T18:34:59.013Z"), end = Date.parse("2026-12-03T19:32:59.013Z");
+  for (const now of [start, end - 1]) expect(() => verifyPageAuditRolloutWindow(image, { now })).not.toThrow();
+  for (const now of [start - 1, end, Number.NaN]) expect(() => verifyPageAuditRolloutWindow(image, { now })).toThrow();
+  expect(() => verifyPageAuditRolloutWindow("unreviewed", { now: start })).toThrow();
+});
+it("calls Fly only before the reviewed window ends and preserves its exit status", () => {
+  const rootDir = createRepositoryFixture({ boundedTest: true });
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(rootDir, "deploy/production/apps.json"), "utf8"),
+  );
+  const app = manifest.apps["image-gen"];
+  const image = app.reviewedImage;
+  const config = fs.readFileSync(path.join(rootDir, app.config), "utf8");
+  const end = Date.parse(/^\s*LEADERBOT_PAGE_AUTH_END_UTC = "([^"]+)"$/m.exec(config)[1]);
+  const calls = [];
+  const run = (...args) => {
+    calls.push(args);
+    return { status: 17 };
+  };
+  const flags = ["--remote-only", "--yes", "--image-label", "fixture-review"];
+  let rejections = 0;
+  const options = { rootDir, image, run, onWindowRejected: () => { rejections++; } };
+  const ready = deployReviewedImageGen(flags, { ...options, now: () => end - 1 });
+  expect(ready).toBe(17);
+  expect(rejections).toBe(0);
+  expect(calls).toEqual([[
+    "fly",
+    ["deploy", "--config", "fly.toml", "--strategy", "rolling", "--image", image, ...flags],
+    { cwd: path.join(rootDir, "apps/image-gen"), stdio: "inherit" },
+  ]]);
+
+  calls.length = 0;
+  expect(() => deployReviewedImageGen(flags, { ...options, now: () => end }))
+    .toThrow("currently open UTC window");
+  expect(calls).toEqual([]);
+  expect(rejections).toBe(1);
+});
+
+it("runs the actual recovery step through npm after expiry only for the hash-bound predecessor capture", () => {
+  const rootDir = createRepositoryFixture({ boundedTest: true });
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "deploy/production/apps.json"), "utf8"));
+  const app = manifest.apps["image-gen"];
+  const predecessor = app.reviewedSettledPredecessor;
+  const afterWindow = Date.UTC(2100, 0, 1);
+  expect(() => verifyPageAuditRolloutWindow(app.reviewedImage, { rootDir, now: afterWindow })).toThrow();
+  const reviewed = getReviewedRestoreConfig("image-gen", predecessor.image, predecessor.identity, rootDir);
+  const release = path.join(rootDir, "leaderbot-release");
+  fs.mkdirSync(release);
+  const capture = path.join(release, "before.fly.toml");
+  const identity = path.join(release, "rollback-identity.txt");
+  fs.copyFileSync(path.join(rootDir, reviewed), capture);
+  fs.writeFileSync(identity, predecessor.identity);
+  fs.writeFileSync(path.join(release, "rollback-image.txt"), predecessor.image);
+
+  const workflow = fs.readFileSync(path.join(rootDir, ".github/workflows/deploy-production.yml"), "utf8");
+  const restore = workflow.split("      - name: Restore captured image-gen release\n")[1]
+    .split("\n      - name:")[0].split("        run: |\n")[1].replace(/^          /gm, "");
+  expect(restore).toContain("npm run deploy:image-gen -- --remote-only --yes");
+  const bin = path.join(rootDir, "bin");
+  fs.mkdirSync(bin);
+  const log = path.join(rootDir, "fly-calls.jsonl");
+  const fakeFly = path.join(bin, "fly");
+  fs.writeFileSync(fakeFly, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const call = { cwd: process.cwd(), args: process.argv.slice(2) };
+appendFileSync(process.env.TEST_FLY_CALLS, JSON.stringify(call) + "\\n");
+`, { mode: 0o755 });
+  fs.symlinkSync(fakeFly, path.join(bin, "flyctl"));
+  const clock = path.join(bin, "clock.cjs");
+  fs.writeFileSync(clock, `Date.now = () => ${afterWindow};\n`);
+  const runRestore = () => {
+    fs.writeFileSync(log, "");
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", restore], {
+      cwd: rootDir, encoding: "utf8", env: {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`, NODE_OPTIONS: `--require=${JSON.stringify(clock)}`,
+        REQUESTED_IMAGE: app.reviewedImage, TEST_FLY_CALLS: log, RUNNER_TEMP: rootDir,
+        GITHUB_RUN_ID: "1", GITHUB_RUN_ATTEMPT: "1", npm_config_offline: "true", npm_config_cache: path.join(rootDir, "npm-cache"),
+      },
+    });
+    const deploys = fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line))
+      .filter(call => call.args[0] === "deploy");
+    return { status: result.status, deploys };
+  };
+  const restored = runRestore();
+  expect(restored.status).toBe(0);
+  expect(restored.deploys).toEqual([{
+    cwd: fs.realpathSync(path.join(rootDir, "apps/image-gen")),
+    args: ["deploy", "--config", "fly.toml", "--strategy", "rolling", "--image", predecessor.image,
+      "--remote-only", "--yes", "--config", capture, "--image-label", "rollback-1-1",
+      "--env", `LEADERBOT_DEPLOYMENT_IDENTITY=${predecessor.identity}`],
+  }]);
+  fs.appendFileSync(capture, "\n");
+  const tampered = runRestore();
+  expect(tampered.status).not.toBe(0);
+  expect(tampered.deploys).toEqual([]);
+  fs.copyFileSync(path.join(rootDir, reviewed), capture);
+  fs.writeFileSync(identity, "deploy-999-1");
+  const wrongIdentity = runRestore();
+  expect(wrongIdentity.status).not.toBe(0);
+  expect(wrongIdentity.deploys).toEqual([]);
+}, 30_000);
+
 describe("production deployment contract", () => {
   it("checks the parsed Fly API hostname instead of URL substrings", () => {
     expect(
@@ -1350,18 +1456,28 @@ describe("production deployment contract", () => {
     expect(app.deploymentEnabled).toBe(true);
     expect(app.reviewedArtifactKind).toBe("runtime");
     expect(app.reviewedImage).toBe(
-      "registry.fly.io/leaderbot-fb-image-gen@sha256:33dfbe2f2751e63e96d5840c318a31c299a5fc6e3be37908295cd57b84474d50",
+      "registry.fly.io/leaderbot-fb-image-gen@sha256:c5219ed243a5b3e412adee0929726334ad56d0aac345c6b61d360298d955a729",
     );
     expect(app.reviewedSourceCommit).toBe(
-      "ac634172cee443de022027fe00578c927e6b8efa",
+      "d8d6f129f6e1132cdc5988f36f27b24746b183f4",
     );
-    expect(app.reviewedOwnerPhotoPilotMaterials).toEqual({
+    expect(app.reviewedOwnerPhotoPilotMaterials).toBeUndefined();
+    expect(app.reviewedPageAuditMaterials).toEqual({
       [app.reviewedImage]: {
-        baseCommit: "3512e522aacdc5643b1c2824aaa91181bb386fe9",
         baseImage: settledPredecessorImage,
+        baseCommit: "3512e522aacdc5643b1c2824aaa91181bb386fe9",
         baseTree: "0c9e1ee5c976acd1e90b2d6e93f7e923582984af",
-        candidateTree: "dd36d950a8e57c44e78a275f6dc6c4fb9494a298",
+        candidateTree: "a6825d2a914e34119cb23de32a355ad812372d54",
+        v2Repository: "Dj-Shortcut/leaderbot-v2",
+        v2Commit: "ca20322a1105b570eaacc7aecb7e4d35241fff8c",
+        dependenciesPatchSha256: "15aea89435f74bbfb882d3e5c5c86b5ed5493664423239afb1b78a3a2e1626ec",
+        entryPatchSha256: "55645190b8695eb9ba4d25b3951d95add6ba90113068687c21a42851f252202c",
+        clockTestBlob: "ed254a89f94a90bb0f0138f0f8931b59435f7bbe",
         ffmpegVersion: "8.1.4-r0",
+        sourceInputImage: "registry.fly.io/leaderbot-fb-image-gen@sha256:da0a4b7a0a1a6d6ca717c3e9dc97c46683fab4e3c17d1a05a1f23bf666dfbaec",
+        sourceArchiveSha256: "4aa906594fcee91f5e2e8d18c1aa95667ea10a48e79260e18f2380c29b01f13b",
+        sourceArchiveBytes: 194560,
+        sourceWorkflowRun: 47161527412,
       },
     });
     expect(app.reviewedImageSchemaPhases).toEqual([
@@ -5463,6 +5579,58 @@ describe("production deployment contract", () => {
     expect(() => validateProductionRepository(root)).toThrow(
       "Missing .github/workflows/reconcile-production-deployment.yml",
     );
+  });
+
+  it("skips the image-gen queue dispatch only for the explicit pre-start refusal output", () => {
+    const yaml = fs.readFileSync(path.join(repoRoot, ".github/workflows/deploy-production.yml"), "utf8");
+    const deploy = yaml.split("\n  deploy-image-gen:\n")[1].split(/^  \S.*:\s*$/m)[0];
+    const name = "Confirm Page window refusal before Fly started";
+    const markers = deploy.split(`      - name: ${name}\n`);
+    expect(markers).toHaveLength(2);
+    expect(markers[0]).toContain("\n        id: consent_window\n");
+    expect(markers[0]).toContain("\n        id: deploy\n");
+    expect(markers[0]).toContain("no_fly_start: ${{ steps.page_window_refusal.outputs.no_fly_start }}");
+    expect(markers[1].split("\n      - name:")[0].trim()).toBe([
+      "id: page_window_refusal",
+      "        if: failure() && ((steps.consent_window.outcome == 'failure' && steps.deploy.outcome == 'skipped') || (steps.deploy.outcome == 'failure' && steps.deploy.outputs.window_rejected == 'true'))",
+      '        run: echo "no_fly_start=true" >> "$GITHUB_OUTPUT"',
+    ].join("\n"));
+    const queue = yaml.split("\n  queue-recovery-image-gen:\n")[1].split(/^  \S.*:\s*$/m)[0];
+    expect(queue).toContain("- name: Dispatch exact protected recovery\n        if: always() && needs.deploy-image-gen.outputs.no_fly_start != 'true'\n");
+  });
+
+  it("recovers on completion unless the actual Page refusal or a real previous dispatch succeeded", () => {
+    const yaml = fs.readFileSync(path.join(repoRoot, ".github/workflows/recover-completed-production-deployment.yml"), "utf8");
+    // Start just after the attempt-scoped jobs read. Exercise both real jq predicates and their shell decisions.
+    const decision = yaml.split('attempts/$SOURCE_RUN_ATTEMPT/jobs?per_page=100")"\n')[1]
+      .split("\n  dispatch-recovery:")[0];
+    const marker = (conclusion) => ({ name: "Confirm Page window refusal before Fly started", conclusion });
+    const deploy = (...steps) => ({ name: "Deploy image-gen", steps });
+    const dispatched = (conclusion) => ({ name: "Dispatch exact protected recovery", conclusion });
+    const queue = (...steps) => ({ name: "Queue exact image-gen recovery after failed deploy", conclusion: "success", steps });
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "leaderbot-recovery-output-"));
+    tempDirs.push(outDir);
+    const output = path.join(outDir, "github-output");
+    function recoveryNeeded(jobs, target = "image-gen") {
+      fs.writeFileSync(output, "");
+      execFileSync("bash", ["-euo", "pipefail", "-c", decision], {
+        env: { PATH: process.env.PATH, jobs: JSON.stringify({ jobs }), target,
+          SOURCE_RUN_ID: "123", SOURCE_RUN_ATTEMPT: "1", GITHUB_OUTPUT: output },
+      });
+      return fs.readFileSync(output, "utf8").split("\n").filter(line => line.startsWith("needed="));
+    }
+    expect(recoveryNeeded([deploy(marker("success"))])).toEqual(["needed=false"]);
+    expect(recoveryNeeded([deploy(), queue(dispatched("success"))])).toEqual(["needed=false"]);
+    for (const jobs of [
+      [], [deploy()], [deploy(marker("failure"))], [deploy(marker("cancelled"))], [deploy(marker("skipped"))],
+      [deploy(marker("success"), marker("success"))], [deploy(marker("success")), deploy()],
+      [{ name: "Other job", steps: [marker("success")] }],
+      [deploy({ name: "Similar refusal", conclusion: "success" })],
+      [deploy(), queue()], [deploy(marker("cancelled")), queue(dispatched("skipped"))],
+      [deploy(), queue(dispatched("failure"))], [deploy(), queue(dispatched("cancelled"))],
+      [deploy(), queue(dispatched("success"), dispatched("success"))],
+    ]) expect(recoveryNeeded(jobs), JSON.stringify(jobs)).toEqual(["needed=true"]);
+    expect(recoveryNeeded([deploy(marker("success"))], "gateway")).toEqual(["needed=true"]);
   });
 
   it("requires completion recovery when the parent dispatcher disappears", () => {

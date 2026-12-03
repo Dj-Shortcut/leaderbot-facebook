@@ -277,6 +277,23 @@ function tableAssignments(tables, tableName) {
   return result;
 }
 
+// A protected rollout can wait for approvals after its config was reviewed.
+export function verifyPageAuditRolloutWindow(image, { rootDir = process.cwd(), now = Date.now() } = {}) {
+  const app = loadProductionManifest(rootDir).apps["image-gen"];
+  const env = tableAssignments(readTomlTables(fs.readFileSync(path.join(rootDir, app.config), "utf8")), "env");
+  const start = env.LEADERBOT_PAGE_AUTH_REVIEW_UTC;
+  const end = env.LEADERBOT_PAGE_AUTH_END_UTC;
+  if (start === undefined && end === undefined) return;
+  const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+  const from = Date.parse(start), until = Date.parse(end);
+  if (image !== app.reviewedImage || !Object.hasOwn(app.reviewedPageAuditMaterials ?? {}, image) ||
+      !utc.test(start) || !utc.test(end) || !Number.isFinite(from) || !Number.isFinite(until) ||
+      new Date(from).toISOString() !== start || new Date(until).toISOString() !== end ||
+      !Number.isFinite(now) || now < from || now >= until || until - from > 3600000) {
+    fail("Page audit rollout requires its reviewed image and a currently open UTC window of at most one hour");
+  }
+}
+
 function tableAssignmentGroups(text, tableName) {
   const groups = [];
   let current = null;
@@ -2532,6 +2549,8 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
       '--verify-deployment-candidate "$TARGET" "$live_identity"',
       "must reject an older or non-canonical candidate before production approval",
     ],
+    ['node scripts/deploy-reviewed-image-gen.mjs --image "$FLY_IMAGE_GEN_REVIEWED_IMAGE" "${args[@]}"',
+      "must check the reviewed Page audit window at the Fly process boundary"],
     ["npm run deploy:gateway", "must use the canonical gateway deploy script"],
     [
       "npm run deploy:image-gen",

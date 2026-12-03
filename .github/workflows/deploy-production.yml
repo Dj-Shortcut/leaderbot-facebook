@@ -391,6 +391,8 @@ jobs:
     # Includes enough headroom for the full bounded rollback after a late failure.
     timeout-minutes: 150
     environment: production
+    outputs:
+      no_fly_start: ${{ steps.page_window_refusal.outputs.no_fly_start }}
     steps:
       - name: Checkout
         timeout-minutes: 3
@@ -736,6 +738,13 @@ jobs:
           DATABASE_PROVISIONER_URL: ${{ secrets.IMAGE_GEN_DATABASE_PROVISIONER_URL }}
         run: node scripts/image-gen-credit-test-proof.mjs consume
 
+      - name: Check the reviewed consent window before deployment
+        id: consent_window
+        env:
+          FLY_IMAGE_GEN_REVIEWED_IMAGE: ${{ inputs.rollback_image }}
+        run: |
+          node --input-type=module -e 'import { verifyPageAuditRolloutWindow } from "./scripts/validate-production-deployment.mjs"; verifyPageAuditRolloutWindow(process.env.FLY_IMAGE_GEN_REVIEWED_IMAGE)'
+
       - name: Deploy reviewed image-gen config
         id: deploy
         timeout-minutes: 35
@@ -745,7 +754,24 @@ jobs:
         run: |
           args=(--remote-only --yes --image-label "git-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --env "LEADERBOT_DEPLOYMENT_IDENTITY=deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
-          npm run deploy:image-gen -- "${args[@]}"
+          page_audit="$(jq -er --arg image "$FLY_IMAGE_GEN_REVIEWED_IMAGE" '
+            .apps["image-gen"] as $app | if $app.reviewedImage != $image then error("unreviewed target")
+            elif ($app.reviewedPageAuditMaterials // {} | has($image)) then "yes" else "no" end
+          ' deploy/production/apps.json)"
+          if [[ "$page_audit" == yes ]]; then
+            umask 077
+            exec 3>&2
+            exec > "$RUNNER_TEMP/private-page-rollout.log" 2>&1
+            trap 'echo "Private Page rollout process failed" >&3' ERR
+            node scripts/deploy-reviewed-image-gen.mjs --image "$FLY_IMAGE_GEN_REVIEWED_IMAGE" "${args[@]}"
+          else
+            npm run deploy:image-gen -- "${args[@]}"
+          fi
+
+      - name: Confirm Page window refusal before Fly started
+        id: page_window_refusal
+        if: failure() && ((steps.consent_window.outcome == 'failure' && steps.deploy.outcome == 'skipped') || (steps.deploy.outcome == 'failure' && steps.deploy.outputs.window_rejected == 'true'))
+        run: echo "no_fly_start=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify deployed image-gen drift
         timeout-minutes: 5
@@ -858,7 +884,7 @@ jobs:
           fi
 
       - name: Capture bounded image-gen startup diagnostics
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 2
         shell: bash
         env:
@@ -1000,7 +1026,7 @@ jobs:
           exit 0
 
       - name: Upload image-gen startup diagnostics
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -1010,17 +1036,26 @@ jobs:
           retention-days: 30
 
       - name: Restore captured image-gen release
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 35
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
+          REQUESTED_IMAGE: ${{ inputs.rollback_image }}
         run: |
+          if jq -e --arg image "$REQUESTED_IMAGE" '.apps["image-gen"].reviewedPageAuditMaterials|has($image)' deploy/production/apps.json >/dev/null; then
+            umask 077
+            exec 3>&2
+            exec > "$RUNNER_TEMP/private-page-restore.log" 2>&1
+            trap 'echo "Private Page recovery process failed" >&3' ERR
+          fi
           rollback_image="$(cat "$RUNNER_TEMP/leaderbot-release/rollback-image.txt")"
           rollback_config="$RUNNER_TEMP/leaderbot-release/before.fly.toml"
           prior_identity="$(cat "$RUNNER_TEMP/leaderbot-release/rollback-identity.txt")"
           [[ "$prior_identity" =~ ^(none|deploy-[0-9]+-[0-9]+)$ ]]
           node scripts/validate-production-deployment.mjs \
             --validate-rollback-image image-gen "$rollback_image"
+          expected_restore="$(node scripts/validate-production-deployment.mjs --reviewed-restore-config image-gen "$rollback_image" "$prior_identity")"
+          cmp -s "$rollback_config" "$expected_restore"
           fly config validate --strict --config "$rollback_config"
           FLY_IMAGE_GEN_REVIEWED_IMAGE="$rollback_image" \
             npm run deploy:image-gen -- --remote-only --yes \
@@ -1034,7 +1069,7 @@ jobs:
           done < <(jq -er '.[] | [.process, .count] | @tsv' <<<"$scale_plan")
 
       - name: Verify restored image-gen release
-        if: failure() && steps.deploy.outcome != 'skipped'
+        if: failure() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         timeout-minutes: 6
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
@@ -1057,7 +1092,7 @@ jobs:
           jq -e '.ok == true' "$ready_body"
 
       - name: Record deployed release
-        if: always() && steps.deploy.outcome != 'skipped'
+        if: always() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.window_rejected != 'true'
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
         run: |
@@ -1394,6 +1429,7 @@ jobs:
       contents: read
     steps:
       - name: Dispatch exact protected recovery
+        if: always() && needs.deploy-image-gen.outputs.no_fly_start != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_RUN_ID: ${{ github.run_id }}

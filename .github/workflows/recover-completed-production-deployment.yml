@@ -50,11 +50,29 @@ jobs:
           target="${artifact_name%"$suffix"}"
           [[ "$target" =~ ^(gateway|image-gen|storage-proxy)$ ]]
           jobs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/attempts/$SOURCE_RUN_ATTEMPT/jobs?per_page=100")"
+          if test "$target" = "image-gen" && jq -e '
+            [.jobs[] | select(.name=="Deploy image-gen")]
+            | if length == 1 then
+                [.[0].steps[]? | select(.name=="Confirm Page window refusal before Fly started")]
+                | length == 1 and .[0].conclusion == "success"
+              else false end
+          ' <<<"$jobs" > /dev/null; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           queue_name="Queue exact ${target} recovery after failed deploy"
           queue_result="$(jq -er --arg name "$queue_name" '[.jobs[] | select(.name==$name)] | if length==0 then "missing" elif length==1 then (.[0].conclusion // "missing") else error("duplicate recovery queue jobs") end' <<<"$jobs")"
           if test "$queue_result" = "success"; then
-            echo "needed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            if test "$target" != "image-gen" || jq -e --arg name "$queue_name" '
+              [.jobs[] | select(.name==$name)]
+              | if length == 1 then
+                  [.[0].steps[]? | select(.name=="Dispatch exact protected recovery")]
+                  | length == 1 and .[0].conclusion == "success"
+                else false end
+            ' <<<"$jobs" > /dev/null; then
+              echo "needed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           {
             echo "needed=true"
