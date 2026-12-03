@@ -743,6 +743,7 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
           FLY_IMAGE_GEN_REVIEWED_IMAGE: ${{ inputs.rollback_image }}
         run: |
+          node --input-type=module -e 'import { verifyPageAuditRolloutWindow } from "./scripts/validate-production-deployment.mjs"; verifyPageAuditRolloutWindow(process.env.FLY_IMAGE_GEN_REVIEWED_IMAGE)'
           args=(--remote-only --yes --image-label "git-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --env "LEADERBOT_DEPLOYMENT_IDENTITY=deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
           npm run deploy:image-gen -- "${args[@]}"

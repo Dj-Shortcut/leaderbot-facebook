@@ -178,7 +178,13 @@ it("keeps photo conversations enabled for the release and exact settled recovery
   );
   expect(desired.MESSENGER_PHOTO_CONVERSATION_ENABLED).toBe("true");
   expect(settled.MESSENGER_PHOTO_CONVERSATION_ENABLED).toBe("true");
-  expect(desired).toEqual(settled);
+  expect(settled).not.toHaveProperty("LEADERBOT_PAGE_AUTH_REVIEW_UTC");
+  expect(settled).not.toHaveProperty("LEADERBOT_PAGE_AUTH_END_UTC");
+  expect(desired).toEqual({
+    ...settled,
+    LEADERBOT_PAGE_AUTH_REVIEW_UTC: "2026-12-03T17:48:13.119Z",
+    LEADERBOT_PAGE_AUTH_END_UTC: "2026-12-03T18:46:13.119Z",
+  });
   const previous = readEnvAssignments(path.join(rootDir,
     "deploy/production/rollback-configs/image-gen-a1f5a73069d1-deploy-35113258520-1.toml"));
   expect(settled).toEqual({

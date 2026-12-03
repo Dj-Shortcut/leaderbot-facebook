@@ -29,6 +29,7 @@ import {
   validateReviewedImage,
   validateReviewedArtifactSchemaPhase,
   validateReviewedRollbackImage,
+  verifyPageAuditRolloutWindow,
   verifyReviewedArtifactCi,
   verifyDeploymentCandidate,
   verifySettledBaseline,
@@ -1280,6 +1281,13 @@ function storageProxyLegacyBootstrapFlyState(image, mutate = () => {}) {
   };
 }
 
+it("rejects a stale or premature consent window before the protected image update", () => {
+  const image = "registry.fly.io/leaderbot-fb-image-gen@sha256:c5219ed243a5b3e412adee0929726334ad56d0aac345c6b61d360298d955a729";
+  const start = Date.parse("2026-12-03T17:48:13.119Z"), end = Date.parse("2026-12-03T18:46:13.119Z");
+  for (const now of [start, end - 1]) expect(() => verifyPageAuditRolloutWindow(image, { now })).not.toThrow();
+  for (const now of [start - 1, end, Number.NaN]) expect(() => verifyPageAuditRolloutWindow(image, { now })).toThrow();
+  expect(() => verifyPageAuditRolloutWindow("unreviewed", { now: start })).toThrow();
+});
 describe("production deployment contract", () => {
   it("checks the parsed Fly API hostname instead of URL substrings", () => {
     expect(
@@ -1350,18 +1358,28 @@ describe("production deployment contract", () => {
     expect(app.deploymentEnabled).toBe(true);
     expect(app.reviewedArtifactKind).toBe("runtime");
     expect(app.reviewedImage).toBe(
-      "registry.fly.io/leaderbot-fb-image-gen@sha256:33dfbe2f2751e63e96d5840c318a31c299a5fc6e3be37908295cd57b84474d50",
+      "registry.fly.io/leaderbot-fb-image-gen@sha256:c5219ed243a5b3e412adee0929726334ad56d0aac345c6b61d360298d955a729",
     );
     expect(app.reviewedSourceCommit).toBe(
-      "ac634172cee443de022027fe00578c927e6b8efa",
+      "d8d6f129f6e1132cdc5988f36f27b24746b183f4",
     );
-    expect(app.reviewedOwnerPhotoPilotMaterials).toEqual({
+    expect(app.reviewedOwnerPhotoPilotMaterials).toBeUndefined();
+    expect(app.reviewedPageAuditMaterials).toEqual({
       [app.reviewedImage]: {
-        baseCommit: "3512e522aacdc5643b1c2824aaa91181bb386fe9",
         baseImage: settledPredecessorImage,
+        baseCommit: "3512e522aacdc5643b1c2824aaa91181bb386fe9",
         baseTree: "0c9e1ee5c976acd1e90b2d6e93f7e923582984af",
-        candidateTree: "dd36d950a8e57c44e78a275f6dc6c4fb9494a298",
+        candidateTree: "a6825d2a914e34119cb23de32a355ad812372d54",
+        v2Repository: "Dj-Shortcut/leaderbot-v2",
+        v2Commit: "ca20322a1105b570eaacc7aecb7e4d35241fff8c",
+        dependenciesPatchSha256: "15aea89435f74bbfb882d3e5c5c86b5ed5493664423239afb1b78a3a2e1626ec",
+        entryPatchSha256: "55645190b8695eb9ba4d25b3951d95add6ba90113068687c21a42851f252202c",
+        clockTestBlob: "ed254a89f94a90bb0f0138f0f8931b59435f7bbe",
         ffmpegVersion: "8.1.4-r0",
+        sourceInputImage: "registry.fly.io/leaderbot-fb-image-gen@sha256:da0a4b7a0a1a6d6ca717c3e9dc97c46683fab4e3c17d1a05a1f23bf666dfbaec",
+        sourceArchiveSha256: "4aa906594fcee91f5e2e8d18c1aa95667ea10a48e79260e18f2380c29b01f13b",
+        sourceArchiveBytes: 194560,
+        sourceWorkflowRun: 47161527412,
       },
     });
     expect(app.reviewedImageSchemaPhases).toEqual([

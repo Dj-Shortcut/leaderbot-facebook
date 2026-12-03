@@ -37,6 +37,9 @@ kill_timeout = 300
   BILLING_OPERATOR_NOTIFICATION_WEBHOOK_URL = "https://app.leaderbot.live/api/internal/billing/notifications/operator"
   BILLING_SUPPORT_EMAIL = "privacy@leaderbot.live"
   FB_PAGE_CONNECT_CONFIG_ID = "2097873054148678"
+  # User-approved private Page permission audit on the reviewed release.
+  LEADERBOT_PAGE_AUTH_REVIEW_UTC = "2026-12-03T17:48:13.119Z"
+  LEADERBOT_PAGE_AUTH_END_UTC = "2026-12-03T18:46:13.119Z"
   # Owner policy: image entitlement is controlled by free quota and credits.
   # The owner manages dollar budgets at the API provider; zero disables bot caps.
   MESSENGER_GLOBAL_DAILY_SPEND_CAP_USD = "0"
