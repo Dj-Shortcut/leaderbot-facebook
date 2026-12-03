@@ -1,6 +1,6 @@
 # Leaderbot production outcomes
 
-This is the only source of truth for open product and production work. It is
+Track the deployed Fly service here. Track new product work and the production handoff in the [v2 checklist](https://github.com/Dj-Shortcut/leaderbot-v2/blob/main/README.md). It is
 not an incident archive: completed deployment transcripts belong in Git history
 or a dedicated incident record and should be summarized here only when they
 change an open gate.

@@ -10,6 +10,12 @@ behavior before enabling broader public traffic or adding capabilities.
 The personal Page uses a separate Meta app, callback and credential set; do not
 mix it into the owner-bot review or subscription behavior.
 
+## Ordinary v2 Messenger button rehearsal
+
+The production callback remains `https://leaderbot-fb-image-gen.fly.dev/facebook/webhook`. The proposed staging handoff forwards the actual customer's quick-reply payload and message ID to `/webhooks/messenger` on `leaderbot-v2-staging`. The same Worker code handles the public button, asks for motion, quotes one video turn and accepts the matching quote confirmation. It requires the existing Page messaging permission. Customer Facebook Login is unnecessary.
+
+For an attended rehearsal, first pass the protected Fly release checks, install the matching staging revision and verify both services have the separate relay key. Set the same UTC `LEADERBOT_V2_CANARY_FROM` and `LEADERBOT_V2_CANARY_UNTIL` on each side for at most one hour. On Fly pin `LEADERBOT_V2_CANARY_PSID` and the SHA-256 of the current `[workspaceId,channelConnectionId,bindingEpoch,privacyEpoch,pageId,userKey]` JSON array in `LEADERBOT_V2_CANARY_SCOPE_SHA256`; staging retains its one-sender allowlist. Keep identifiers and key material in the service settings. The only two free-text rehearsal inputs are **Maak een afbeelding van een gele robot met een witte bloem.** and **Laat de robot de bloem langzaam optillen.** Use the genuine quick replies as displayed. Acknowledgment authenticates the exact durable inbox receipt. Both sides verify the original privacy scope or the configured staging recipient. Test the complete flow with provider doubles first. Obtain a fresh explicit authorization before confirming a real fal render. Revoke the window after the rehearsal. Production routes, WhatsApp, billing and deletion remain on Fly during the rehearsal.
+
 ## Permission posture
 
 - Required Messenger/Page capability: Facebook Page Messenger direct messages.

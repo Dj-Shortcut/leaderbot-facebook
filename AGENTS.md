@@ -27,7 +27,7 @@ customer portal, and recurring Mollie billing are retirement paths. They may
 remain temporarily only to support a tested migration or safe decommission.
 They must not gain new features or become prerequisites for the active bot.
 
-The only source of truth for open work is `docs/operations/todo.md`.
+Develop the Worker, website and shared product code in `Dj-Shortcut/leaderbot-v2`. For production Fly maintenance and drain work, use `docs/operations/todo.md`. Keep the older service deployable for rollback until the owner authorizes retirement.
 
 ## Product model
 
