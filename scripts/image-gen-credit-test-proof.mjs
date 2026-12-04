@@ -20,6 +20,7 @@ import { readCreditTestActivation } from "./validate-production-deployment.mjs";
 const REPOSITORY = "Dj-Shortcut/leaderbot-facebook";
 const REPOSITORY_ID = 1238456123;
 const WORKFLOW = ".github/workflows/deploy-production.yml";
+const INVENTORY_WORKFLOW = ".github/workflows/database-inventory-diagnostic.yml";
 const MAX_AGE_MS = 15 * 60_000;
 const sha = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -81,13 +82,13 @@ export function creditTestProofPublicErrorCode(error) {
     : "unclassified";
 }
 
-export function assertCreditTestRun(env) {
+function assertWorkflowRun(env, workflow) {
   if (
     env.GITHUB_REPOSITORY !== REPOSITORY ||
     env.GITHUB_REPOSITORY_ID !== String(REPOSITORY_ID) ||
     env.GITHUB_REF !== "refs/heads/main" ||
     env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
-    env.GITHUB_WORKFLOW_REF !== `${REPOSITORY}/${WORKFLOW}@refs/heads/main` ||
+    env.GITHUB_WORKFLOW_REF !== `${REPOSITORY}/${workflow}@refs/heads/main` ||
     !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "") ||
     !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? "") ||
     !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT ?? "")
@@ -98,6 +99,10 @@ export function assertCreditTestRun(env) {
     runId: env.GITHUB_RUN_ID,
     runAttempt: env.GITHUB_RUN_ATTEMPT,
   };
+}
+
+export function assertCreditTestRun(env) {
+  return assertWorkflowRun(env, WORKFLOW);
 }
 
 export async function assertProtectedCreditTestRun(env, fetchImpl = fetch) {
@@ -407,6 +412,75 @@ function run(command, args, env) {
   }).trim();
 }
 
+async function checkedRecovery(app) {
+  const recovery = app.databaseRecovery;
+  await proofStage("database_contract", () => {
+    if (
+      recovery.app !== "leaderbot-portal-mysql" ||
+      recovery.databaseName !== "leaderbot"
+    )
+      fail();
+  });
+  return recovery;
+}
+
+async function databaseTarget(recovery, execute, databaseEnv, suffix = "") {
+  const readList = async (command, stage) => {
+    const cliStage = `${stage}_cli${suffix}`;
+    const output = await proofStage(
+      cliStage,
+      () => execute(
+        "flyctl",
+        [command, "list", "--app", recovery.app, "--json"],
+        databaseEnv,
+      ),
+      undefined,
+      (error) => flyInventoryAuthRejected(error)
+        ? `${stage}_auth${suffix}`
+        : cliStage,
+    );
+    return proofStage(`${stage}_json${suffix}`, () => JSON.parse(output));
+  };
+  const machines = await readList("machine", "database_machine");
+  const volumes = await readList("volumes", "database_volume");
+  return proofStage(`database_target${suffix}`, () =>
+    selectReviewedDatabaseTarget({ machines, volumes, recovery }),
+  );
+}
+
+export async function inspectDatabaseInventory({
+  env = process.env,
+  rootDir = process.cwd(),
+  execute = run,
+} = {}) {
+  const { sourceHead } = await proofStage("protected_run", () => {
+    const context = assertWorkflowRun(env, INVENTORY_WORKFLOW);
+    if (
+      env.GITHUB_ACTIONS !== "true" ||
+      env.GITHUB_REF_PROTECTED !== "true" ||
+      env.GITHUB_JOB !== "inventory" ||
+      env.GITHUB_WORKFLOW_SHA !== context.sourceHead ||
+      context.runAttempt !== "1"
+    ) fail();
+    return context;
+  });
+  const toolEnv = { PATH: env.PATH, HOME: env.HOME };
+  await proofStage("checkout", () => {
+    const head = execute("git", ["-C", rootDir, "rev-parse", "HEAD"], toolEnv);
+    if (head !== sourceHead) fail();
+  });
+  const { app } = await proofStage("configuration", () => {
+    if (!env.FLY_DATABASE_MIGRATION_TOKEN?.trim()) fail();
+    return readCreditTestActivation(rootDir);
+  });
+  const recovery = await checkedRecovery(app);
+  // Only the two Fly metadata reads receive the database-app credential.
+  await databaseTarget(recovery, execute, {
+    ...toolEnv,
+    FLY_API_TOKEN: env.FLY_DATABASE_MIGRATION_TOKEN,
+  });
+}
+
 export async function collectCreditTestProof({
   app,
   env = process.env,
@@ -513,38 +587,8 @@ export async function collectCreditTestProof({
       if (output !== "Billing trigger runtime preflight passed.") fail();
     });
   }
-  const recovery = app.databaseRecovery;
-  await proofStage("database_contract", () => {
-    if (
-      recovery.app !== "leaderbot-portal-mysql" ||
-      recovery.databaseName !== "leaderbot"
-    )
-      fail();
-  });
-  const databaseTarget = async (suffix = "") => {
-    const readList = async (command, stage) => {
-      const cliStage = `${stage}_cli${suffix}`;
-      const output = await proofStage(
-        cliStage,
-        () => execute(
-          "flyctl",
-          [command, "list", "--app", recovery.app, "--json"],
-          databaseEnv,
-        ),
-        undefined,
-        (error) => flyInventoryAuthRejected(error)
-          ? `${stage}_auth${suffix}`
-          : cliStage,
-      );
-      return proofStage(`${stage}_json${suffix}`, () => JSON.parse(output));
-    };
-    const machines = await readList("machine", "database_machine");
-    const volumes = await readList("volumes", "database_volume");
-    return proofStage(`database_target${suffix}`, () =>
-      selectReviewedDatabaseTarget({ machines, volumes, recovery }),
-    );
-  };
-  const target = await databaseTarget();
+  const recovery = await checkedRecovery(app);
+  const target = await databaseTarget(recovery, execute, databaseEnv);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90_000);
   let session;
@@ -601,7 +645,9 @@ export async function collectCreditTestProof({
     clearTimeout(timeout);
     await proofStage("database_cleanup", () => session?.close());
   }
-  const afterTarget = await databaseTarget("_recheck");
+  const afterTarget = await databaseTarget(
+    recovery, execute, databaseEnv, "_recheck",
+  );
   await proofStage("baseline_recheck", () => {
     if (
       JSON.stringify(settled()) !== JSON.stringify(baseline) ||
@@ -658,11 +704,16 @@ async function main() {
   const operation = process.argv[2];
   await proofStage("operation", () => {
     if (
-      !["request", "prove", "consume", "guard-unlock"].includes(operation) ||
+      !["request", "prove", "consume", "guard-unlock", "inventory-only"].includes(operation) ||
       process.argv.length !== 3
     )
       fail();
   });
+  if (operation === "inventory-only") {
+    await inspectDatabaseInventory();
+    process.stdout.write("database_inventory_verified\n");
+    return;
+  }
   const { app, active } = await proofStage("activation_request", () =>
     readCreditTestActivation(),
   );
