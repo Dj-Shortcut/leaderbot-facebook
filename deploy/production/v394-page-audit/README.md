@@ -1,12 +1,13 @@
 # Private Page permission audit on v394
 
 The protected builder reconstructs the settled v394 application with the
-owner-only callback from Leaderbot v2 PR #13 at
-`ca20322a1105b570eaacc7aecb7e4d35241fff8c`. The source manifest fixes the
+owner-only callback and exclusive Page checks from [Leaderbot v2 PR #17](https://github.com/Dj-Shortcut/leaderbot-v2/pull/17) at
+`28362385291cfb577427e0e7c7e2d031d770c184`. The source manifest fixes the
 original image and source, the previously reviewed dependency maintenance
 patch, the deterministic clock-test correction and the resulting application
-tree. The review also pins the source-only OCI input from the existing private
-app registry. It contains one Git archive with 21 files from the private CI run.
+tree. Before promoting this recipe, publish the source-only OCI input to the
+existing private app registry and verify its pinned digest and contents there.
+The input contains one Git archive with 21 files from the [private source run](https://github.com/Dj-Shortcut/leaderbot-v2/actions/runs/47270140097).
 The builder verifies the OCI digest, contents hash, size and Git archive commit
 before extracting it. Its temporary reader login expires outside the build.
 No cross-repository credential is required.
