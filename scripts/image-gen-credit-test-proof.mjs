@@ -37,17 +37,42 @@ class CreditTestProofStageError extends Error {
 
 // Only internal constant stage names are exposed. Never retain command output,
 // SQL, credentials, provider errors or their original exception as a cause.
-async function proofStage(stage, action, signal) {
+async function proofStage(stage, action, signal, classifyFailure) {
   try {
     return await action();
   } catch (error) {
-    throw new CreditTestProofStageError(
-      stage,
+    const timedOut =
       error?.code === "ETIMEDOUT" ||
-        error?.name === "TimeoutError" ||
-        signal?.aborted === true,
-    );
+      error?.name === "TimeoutError" ||
+      signal?.aborted === true;
+    const failureStage =
+      !timedOut && classifyFailure ? classifyFailure(error) : stage;
+    throw new CreditTestProofStageError(failureStage, timedOut);
   }
+}
+
+// An execFileSync status is a process exit code. Only recognize an explicit
+// Fly rejection in stderr, never an exit code, command, credential or stdout.
+function flyInventoryAuthRejected(error) {
+  const stderr = error?.stderr;
+  if (typeof stderr !== "string" && !Buffer.isBuffer(stderr)) return false;
+  const limit = 2048;
+  const bytes = typeof stderr === "string"
+    ? Buffer.from(stderr.slice(0, limit))
+    : stderr;
+  const lines = bytes.subarray(0, limit).toString("utf8").split(/\r?\n/);
+  // A cut-off line must not turn a longer provider message into an exact match.
+  if (bytes.length > limit || stderr.length > limit) lines.pop();
+  return lines.some((line) => {
+    if (/^Error: (?:Unauthorized|Forbidden)$/i.test(line)) return true;
+    const message = line.replace(/^Error: /i, "");
+    if (/^(?:HTTP(?:\/[12](?:\.\d)?)? )?(?:401 Unauthorized|403 Forbidden)$/i.test(message))
+      return true;
+    const cause = message
+      .replace(/^error listing active machines for leaderbot-portal-mysql app: /i, "")
+      .replace(/^failed to list (?:VMs|volumes): /i, "");
+    return /^(?:Authenticate: token validation error|Verify: invalid token)(?=[:.]| \(|$)/i.test(cause);
+  });
 }
 
 export function creditTestProofPublicErrorCode(error) {
@@ -498,12 +523,18 @@ export async function collectCreditTestProof({
   });
   const databaseTarget = async (suffix = "") => {
     const readList = async (command, stage) => {
-      const output = await proofStage(`${stage}_cli${suffix}`, () =>
-        execute(
+      const cliStage = `${stage}_cli${suffix}`;
+      const output = await proofStage(
+        cliStage,
+        () => execute(
           "flyctl",
           [command, "list", "--app", recovery.app, "--json"],
           databaseEnv,
         ),
+        undefined,
+        (error) => flyInventoryAuthRejected(error)
+          ? `${stage}_auth${suffix}`
+          : cliStage,
       );
       return proofStage(`${stage}_json${suffix}`, () => JSON.parse(output));
     };

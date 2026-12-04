@@ -785,15 +785,48 @@ describe("protected metadata proof", () => {
     ["initial inventory", ""],
     ["second inventory", "_recheck"],
   ])("%s", (_description, suffix) => {
+    const machineError =
+      "Error: error listing active machines for leaderbot-portal-mysql app: failed to list VMs: ";
+    const wrongAppError = machineError.replace("leaderbot-portal-mysql", "different-app");
+    const verifyError = "Verify: invalid token: private-token";
+    const statusAtLimit = "x".repeat(2048 - "\nError: Forbidden".length) + "\nError: Forbidden";
+    const authenticationCases = [
+      [
+        "machine",
+        `${machineError}Authenticate: token validation error (private-token)`,
+        true,
+      ],
+      ["machine", `${machineError}${verifyError}`, true],
+      ["machine", `Error: ${verifyError}`, true],
+      ["volumes", "Error: Forbidden", true],
+      ["machine", Buffer.from("Error: Unauthorized\n"), true],
+      ["machine", "Error: HTTP 401 Unauthorized", true],
+      ["volumes", "Error: HTTP 403 Forbidden", true],
+      ["volumes", "Error: open file: permission denied", false],
+      ["machine", "Error: could not read private record 401", false],
+      ["volumes", "Error: unexpected text containing 401 Unauthorized", false],
+      ["machine", "private metric: HTTP 401 Unauthorized", false],
+      ["machine", "Error: HTTP 403 Unauthorized", false],
+      ["machine", `${wrongAppError}${verifyError}`, false],
+      ["volumes", `${"x".repeat(2048)}\nError: Forbidden`, false],
+      ["volumes", Buffer.from(`${statusAtLimit} extension`), false],
+    ].map(([kind, stderr, auth]) => [
+      kind,
+      "cli",
+      "failed",
+      `database_${kind === "machine" ? "machine" : "volume"}_${auth ? "auth" : "cli"}`,
+      stderr,
+    ]);
     it.each([
       ["machine", "cli", "failed", "database_machine_cli"],
-      ["machine", "cli", "timeout", "database_machine_cli"],
+      ["machine", "cli", "timeout", "database_machine_cli", "Error: Unauthorized"],
       ["machine", "json", "failed", "database_machine_json"],
       ["volumes", "cli", "failed", "database_volume_cli"],
       ["volumes", "cli", "timeout", "database_volume_cli"],
       ["volumes", "json", "failed", "database_volume_json"],
       ["volumes", "wrong attachment", "failed", "database_target"],
-    ])("stops on %s %s %s", async (operation, fault, result, stage) => {
+      ...authenticationCases,
+    ])("stops on %s %s %s at %s", async (operation, fault, result, stage, stderr) => {
       const f = collectorFixture();
       const execute = f.execute;
       const reads = [];
@@ -811,10 +844,11 @@ describe("protected metadata proof", () => {
         if (reads.length !== expectedReads.length || args[0] !== operation)
           return execute(command, args, childEnv);
         if (fault === "cli")
-          throw Object.assign(new Error("private provider error"), {
+          throw Object.assign(new Error("Error: Unauthorized"), {
             code: result === "timeout" ? "ETIMEDOUT" : "EACCES",
-            stdout: f.env.CREDIT_TEST_DATABASE_TOKEN,
-            stderr: f.env.DATABASE_PROVISIONER_URL,
+            stdout: `Error: Forbidden\n${f.env.CREDIT_TEST_DATABASE_TOKEN}`,
+            cause: new Error("Error: HTTP 403 Forbidden"),
+            stderr: stderr ?? f.env.DATABASE_PROVISIONER_URL,
           });
         if (fault === "json") return `invalid private JSON ${otherMachineId}`;
         const [volume] = JSON.parse(execute(command, args, childEnv));
