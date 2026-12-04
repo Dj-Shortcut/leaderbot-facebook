@@ -282,6 +282,7 @@ suite("credit provisioner retirement on MySQL 8.4", () => {
     provisionerUrl.password = "retirement-test-only";
     provisionerUrl.pathname = "/";
     const activeProvisioner = await mysql.createConnection(provisionerUrl.href);
+    const activeProvisionerId = activeProvisioner.threadId;
     try {
       await activeProvisioner.query("SELECT 1");
       await expect(runOperation("lock")).rejects.toThrow();
@@ -291,6 +292,13 @@ suite("credit provisioner retirement on MySQL 8.4", () => {
     } finally {
       await activeProvisioner.end();
     }
+    await expect.poll(async () => {
+      const [sessions] = await connection.query<RowDataPacket[]>(
+        "SELECT 1 FROM performance_schema.threads WHERE PROCESSLIST_ID = ?",
+        [activeProvisionerId]
+      );
+      return sessions.length;
+    }, { timeout: 5000, interval: 25 }).toBe(0);
 
     const firstLock = await runOperation("lock");
     expect(firstLock).toMatchObject({
