@@ -496,19 +496,24 @@ export async function collectCreditTestProof({
     )
       fail();
   });
-  const databaseTarget = () =>
-    selectReviewedDatabaseTarget({
-      machines: flyJson(
-        ["machine", "list", "--app", recovery.app, "--json"],
-        databaseEnv,
-      ),
-      volumes: flyJson(
-        ["volumes", "list", "--app", recovery.app, "--json"],
-        databaseEnv,
-      ),
-      recovery,
-    });
-  const target = await proofStage("database_inventory", databaseTarget);
+  const databaseTarget = async (suffix = "") => {
+    const readList = async (command, stage) => {
+      const output = await proofStage(`${stage}_cli${suffix}`, () =>
+        execute(
+          "flyctl",
+          [command, "list", "--app", recovery.app, "--json"],
+          databaseEnv,
+        ),
+      );
+      return proofStage(`${stage}_json${suffix}`, () => JSON.parse(output));
+    };
+    const machines = await readList("machine", "database_machine");
+    const volumes = await readList("volumes", "database_volume");
+    return proofStage(`database_target${suffix}`, () =>
+      selectReviewedDatabaseTarget({ machines, volumes, recovery }),
+    );
+  };
+  const target = await databaseTarget();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90_000);
   let session;
@@ -565,10 +570,7 @@ export async function collectCreditTestProof({
     clearTimeout(timeout);
     await proofStage("database_cleanup", () => session?.close());
   }
-  const afterTarget = await proofStage(
-    "database_inventory_recheck",
-    databaseTarget,
-  );
+  const afterTarget = await databaseTarget("_recheck");
   await proofStage("baseline_recheck", () => {
     if (
       JSON.stringify(settled()) !== JSON.stringify(baseline) ||
