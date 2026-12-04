@@ -781,6 +781,113 @@ describe("protected metadata proof", () => {
     expect(JSON.stringify(error)).not.toMatch(/secret|password|customer|mysql/);
     expect(f.session.initialize).not.toHaveBeenCalled();
   });
+  describe.each([
+    ["initial inventory", ""],
+    ["second inventory", "_recheck"],
+  ])("%s", (_description, suffix) => {
+    const machineError =
+      "Error: error listing active machines for leaderbot-portal-mysql app: failed to list VMs: ";
+    const wrongAppError = machineError.replace("leaderbot-portal-mysql", "different-app");
+    const verifyError = "Verify: invalid token: private-token";
+    const statusAtLimit = "x".repeat(2048 - "\nError: Forbidden".length) + "\nError: Forbidden";
+    const authenticationCases = [
+      [
+        "machine",
+        `${machineError}Authenticate: token validation error (private-token)`,
+        true,
+      ],
+      ["machine", `${machineError}${verifyError}`, true],
+      ["machine", `Error: ${verifyError}`, true],
+      ["volumes", "Error: Forbidden", true],
+      ["machine", Buffer.from("Error: Unauthorized\n"), true],
+      ["machine", "Error: HTTP 401 Unauthorized", true],
+      ["volumes", "Error: HTTP 403 Forbidden", true],
+      ["volumes", "Error: open file: permission denied", false],
+      ["machine", "Error: could not read private record 401", false],
+      ["volumes", "Error: unexpected text containing 401 Unauthorized", false],
+      ["machine", "private metric: HTTP 401 Unauthorized", false],
+      ["machine", "Error: HTTP 403 Unauthorized", false],
+      ["machine", `${wrongAppError}${verifyError}`, false],
+      ["volumes", `${"x".repeat(2048)}\nError: Forbidden`, false],
+      ["volumes", Buffer.from(`${statusAtLimit} extension`), false],
+    ].map(([kind, stderr, auth]) => [
+      kind,
+      "cli",
+      "failed",
+      `database_${kind === "machine" ? "machine" : "volume"}_${auth ? "auth" : "cli"}`,
+      stderr,
+    ]);
+    it.each([
+      ["machine", "cli", "failed", "database_machine_cli"],
+      ["machine", "cli", "timeout", "database_machine_cli", "Error: Unauthorized"],
+      ["machine", "json", "failed", "database_machine_json"],
+      ["volumes", "cli", "failed", "database_volume_cli"],
+      ["volumes", "cli", "timeout", "database_volume_cli"],
+      ["volumes", "json", "failed", "database_volume_json"],
+      ["volumes", "wrong attachment", "failed", "database_target"],
+      ...authenticationCases,
+    ])("stops on %s %s %s at %s", async (operation, fault, result, stage, stderr) => {
+      const f = collectorFixture();
+      const execute = f.execute;
+      const reads = [];
+      const previousReads = suffix ? ["machine", "volumes"] : [];
+      const expectedReads = [
+        ...previousReads,
+        ...(operation === "machine" ? ["machine"] : ["machine", "volumes"]),
+      ];
+      const otherMachineId = "defaced1234567";
+      f.sessionFactory = vi.fn(f.sessionFactory);
+      f.execute = (command, args, childEnv) => {
+        if (command !== "flyctl" || !args.includes(f.app.databaseRecovery.app))
+          return execute(command, args, childEnv);
+        reads.push(args);
+        if (reads.length !== expectedReads.length || args[0] !== operation)
+          return execute(command, args, childEnv);
+        if (fault === "cli")
+          throw Object.assign(new Error("Error: Unauthorized"), {
+            code: result === "timeout" ? "ETIMEDOUT" : "EACCES",
+            stdout: `Error: Forbidden\n${f.env.CREDIT_TEST_DATABASE_TOKEN}`,
+            cause: new Error("Error: HTTP 403 Forbidden"),
+            stderr: stderr ?? f.env.DATABASE_PROVISIONER_URL,
+          });
+        if (fault === "json") return `invalid private JSON ${otherMachineId}`;
+        const [volume] = JSON.parse(execute(command, args, childEnv));
+        return JSON.stringify([
+          { ...volume, attached_machine_id: otherMachineId },
+        ]);
+      };
+
+      const error = await collectCreditTestProof(f).catch((error) => error);
+
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toBe("credit_test_proof_rejected");
+      expect(error.cause).toBeUndefined();
+      const publicCode = creditTestProofPublicErrorCode(error);
+      expect(publicCode).toBe(`${stage}${suffix}:${result}`);
+      expect(JSON.parse(JSON.stringify(error))).toEqual({ publicCode });
+      const reported = `${error.message}:${publicCode}`;
+      for (const privateValue of [
+        f.env.CREDIT_TEST_DATABASE_TOKEN,
+        f.env.DATABASE_PROVISIONER_URL,
+        otherMachineId,
+        f.app.databaseRecovery.volumeId,
+        "private",
+      ]) {
+        expect(reported).not.toContain(privateValue);
+      }
+      expect(reads).toEqual(
+        expectedReads.map((kind) => [
+          kind,
+          "list",
+          "--app",
+          f.app.databaseRecovery.app,
+          "--json",
+        ]),
+      );
+      expect(f.sessionFactory).toHaveBeenCalledTimes(suffix ? 1 : 0);
+      expect(f.session.close).toHaveBeenCalledTimes(suffix ? 1 : 0);
+    });
+  });
   it("classifies database initialization refusal and still closes the session", async () => {
     const f = collectorFixture();
     f.session.initialize.mockRejectedValue(new Error("secret database URL"));
