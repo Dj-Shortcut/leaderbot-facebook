@@ -182,8 +182,8 @@ it("keeps photo conversations enabled for the release and exact settled recovery
   expect(settled).not.toHaveProperty("LEADERBOT_PAGE_AUTH_END_UTC");
   expect(desired).toEqual({
     ...settled,
-    LEADERBOT_PAGE_AUTH_REVIEW_UTC: "2026-12-03T19:42:20.366Z",
-    LEADERBOT_PAGE_AUTH_END_UTC: "2026-12-03T20:40:20.366Z",
+    LEADERBOT_PAGE_AUTH_REVIEW_UTC: "2026-12-04T02:56:13.509Z",
+    LEADERBOT_PAGE_AUTH_END_UTC: "2026-12-04T03:54:13.509Z",
   });
   const previous = readEnvAssignments(path.join(rootDir,
     "deploy/production/rollback-configs/image-gen-a1f5a73069d1-deploy-35113258520-1.toml"));
