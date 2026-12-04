@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 
 const MANIFEST_PATH = "deploy/production/apps.json";
 const PRODUCTION_WORKFLOW_PATH = ".github/workflows/deploy-production.yml";
+const DATABASE_INVENTORY_WORKFLOW_PATH =
+  ".github/workflows/database-inventory-diagnostic.yml";
 const TEST_PAYMENT_OPERATOR_WORKFLOW_PATH =
   ".github/workflows/enable-image-gen-test-payments.yml";
 const PRODUCTION_UPTIME_WORKFLOW_PATH =
@@ -92,6 +94,7 @@ const STORAGE_PROXY_ROLLBACK_LIFECYCLE_SECRET_GATE = String.raw`fly secrets list
             | jq -e '[.[] | select((.name == "R2_LIFECYCLE_ACCESS_KEY_ID" or .name == "R2_LIFECYCLE_SECRET_ACCESS_KEY") and (.status == "Deployed" or .status == "Staged" or .status == "Partial")) | .name] | sort == ["R2_LIFECYCLE_ACCESS_KEY_ID", "R2_LIFECYCLE_SECRET_ACCESS_KEY"]' \
             >/dev/null`;
 const VERIFIED_FLYCTL_WORKFLOW_JOBS = Object.freeze({
+  [DATABASE_INVENTORY_WORKFLOW_PATH]: ["inventory"],
   [TEST_PAYMENT_OPERATOR_WORKFLOW_PATH]: ["enable"],
   [TRUSTED_ARTIFACT_WORKFLOW_PATH]: ["build"],
   [SCHEMA_PROBE_CLEANUP_WORKFLOW_PATH]: ["cleanup"],
@@ -607,8 +610,9 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
       ];
     }),
   );
+  const flyToken = /\b(?:FLY_API_TOKEN|FLY_DATABASE_MIGRATION_TOKEN)\b/;
   const tokenWorkflowPaths = [...allWorkflowSources]
-    .filter(([, workflow]) => workflow.includes("FLY_API_TOKEN"))
+    .filter(([, workflow]) => flyToken.test(workflow))
     .map(([workflowPath]) => workflowPath)
     .sort();
   const expectedWorkflowPaths = Object.keys(
@@ -625,6 +629,18 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
     );
   }
   for (const [workflowPath, workflow] of allWorkflowSources) {
+    if (workflowPath === DATABASE_INVENTORY_WORKFLOW_PATH) {
+      // Pin the entire operator surface, including step order, environment,
+      // command and secret scope. Extra steps could access the runner after use.
+      const digest = createHash("sha256")
+        .update(workflow.replaceAll("\r\n", "\n"))
+        .digest("hex");
+      if (digest !== "dcf05aad3d0a0b3429c110b90673ae5bf7dc216430500602c95779a60e1bbb57") {
+        fail("Database inventory must use the exact reviewed production diagnostic workflow");
+      }
+    } else if (workflow.includes("scripts/image-gen-credit-test-proof.mjs inventory-only")) {
+      fail("Database inventory is available only through the protected diagnostic workflow");
+    }
     if (
       workflowPath !== PRODUCTION_WORKFLOW_PATH &&
       (workflow.includes("FLY_IMAGE_GEN_READONLY_TOKEN") || workflow.includes("FLY_TEMP_ORG_READONLY_TOKEN"))
@@ -652,7 +668,7 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
       fail(`${workflowPath} must pin the reviewed flyctl version`);
     }
     const tokenJobs = workflowJobNames(workflow).filter((jobName) =>
-      namedWorkflowJobBody(workflow, jobName)?.includes("FLY_API_TOKEN"),
+      flyToken.test(namedWorkflowJobBody(workflow, jobName) ?? ""),
     );
     if (JSON.stringify(tokenJobs) !== JSON.stringify(expectedJobs)) {
       fail(
@@ -680,11 +696,11 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
       const installer = installers[0];
       assertExactVerifiedFlyctlInstaller(installer, workflowPath, jobName);
       const installerIndex = job.indexOf(installer);
-      const firstTokenIndex = job.indexOf("FLY_API_TOKEN");
+      const firstTokenIndex = job.search(flyToken);
       const jobWithoutInstaller = job.replace(installer, "");
       if (
         installerIndex < 0 ||
-        installer.includes("FLY_API_TOKEN") ||
+        flyToken.test(installer) ||
         firstTokenIndex < installerIndex + installer.length ||
         /\bflyctl\b/.test(job.slice(0, installerIndex)) ||
         jobWithoutInstaller.includes("GITHUB_PATH") ||
@@ -1317,6 +1333,7 @@ export async function verifySourceCi(
     repository = process.env.GITHUB_REPOSITORY,
     token = process.env.GITHUB_TOKEN,
     apiUrl = process.env.GITHUB_API_URL ?? "https://api.github.com",
+    latestRun = false,
   } = {},
 ) {
   if (!isReviewedSourceCommit(sourceCommit)) {
@@ -1341,7 +1358,7 @@ export async function verifySourceCi(
       );
       url.searchParams.set("branch", "main");
       url.searchParams.set("event", "push");
-      url.searchParams.set("status", "success");
+      if (!latestRun) url.searchParams.set("status", "success");
       url.searchParams.set("head_sha", sourceCommit);
       url.searchParams.set("per_page", "100");
       const response = await fetchImpl(url, {
@@ -1358,7 +1375,24 @@ export async function verifySourceCi(
         );
       }
       const body = await response.json();
-      const matchingRun = body?.workflow_runs?.find(
+      let runs = body?.workflow_runs;
+      if (latestRun) {
+        if (
+          !Array.isArray(runs) ||
+          runs.length === 0 ||
+          body.total_count !== runs.length ||
+          runs.some((run) =>
+            !Number.isSafeInteger(run?.run_number) || run.run_number < 1
+          ) ||
+          new Set(runs.map((run) => run.run_number)).size !== runs.length
+        ) {
+          fail(`Could not identify the latest ${workflow} push for reviewed source ${sourceCommit}`);
+        }
+        runs = [runs.reduce((latest, run) =>
+          run.run_number > latest.run_number ? run : latest
+        )];
+      }
+      const matchingRun = runs?.find(
         (run) =>
           run?.head_sha === sourceCommit &&
           run?.head_branch === "main" &&
@@ -12199,7 +12233,9 @@ if (isMain) {
     );
   } else if (sourceCiIndex >= 0) {
     const sourceCommit = process.argv[sourceCiIndex + 1];
-    const result = await verifySourceCi(sourceCommit, { rootDir: cliRootDir });
+    const result = await verifySourceCi(sourceCommit, {
+      latestRun: process.argv.includes("--latest-run"),
+    });
     process.stdout.write(
       `Source ${result.sourceCommit} passed every required main CI workflow.\n`,
     );

@@ -32,6 +32,7 @@ import {
   validateReviewedRollbackImage,
   verifyPageAuditRolloutWindow,
   verifyReviewedArtifactCi,
+  verifySourceCi,
   verifyDeploymentCandidate,
   verifySettledBaseline,
 } from "./validate-production-deployment.mjs";
@@ -80,6 +81,7 @@ function createRepositoryFixture({ boundedTest = false } = {}) {
     ".github/workflows/cleanup-image-gen-runtime-principals.yml",
     ".github/workflows/retire-image-gen-credit-provisioners.yml",
     ".github/workflows/deploy-production.yml",
+    ".github/workflows/database-inventory-diagnostic.yml",
     ".github/workflows/enable-image-gen-test-payments.yml",
     ".github/workflows/gateway-state-rebaseline.yml",
     ".github/workflows/image-gen-ci.yml",
@@ -2235,6 +2237,85 @@ describe("production deployment contract", () => {
 
     expect(() => validateProductionRepository(root)).toThrow(
       "retain only the bridge plus exact settled runtime predecessor",
+    );
+  });
+
+  const inventoryWorkflow = ".github/workflows/database-inventory-diagnostic.yml";
+  it.each([
+    ["success", "completed", true],
+    ["failure", "completed", false],
+    [null, "in_progress", false],
+  ])("requires the latest diagnostic source CI to pass (%s, %s)", async (conclusion, status, allowed) => {
+    const sourceCommit = "a".repeat(40);
+    const proof = verifySourceCi(sourceCommit, {
+      repository: "owner/repo",
+      token: "test",
+      latestRun: true,
+      fetchImpl: async (url) => {
+        expect(url.searchParams.has("status")).toBe(false);
+        const workflow = url.pathname.split("/").at(-2);
+        const run = {
+          head_sha: sourceCommit, head_branch: "main", event: "push",
+          path: `.github/workflows/${workflow}`,
+        };
+        return {
+          ok: true,
+          json: async () => ({
+            total_count: 2,
+            workflow_runs: [
+              { ...run, run_number: 4, conclusion: "success", status: "completed" },
+              { ...run, run_number: 6, conclusion, status },
+            ],
+          }),
+        };
+      },
+    });
+    if (allowed) await expect(proof).resolves.toMatchObject({ sourceCommit });
+    else await expect(proof).rejects.toThrow("no successful main push run");
+  });
+  it.each([
+    ["pull request trigger", "  workflow_dispatch:", "  pull_request:"],
+    ["rerun", " && github.run_attempt == '1'", ""],
+    ["unprotected ref", " && github.ref_protected", ""],
+    ["other workflow", 'test "$GITHUB_WORKFLOW_REF" =', 'echo ignored'],
+    ["different workflow revision", 'test "$GITHUB_WORKFLOW_SHA" =', 'echo ignored'],
+    ["other branch", "ref: ${{ github.sha }}", "ref: main"],
+    ["mutable checkout", "d23441a48e516b6c34aea4fa41551a30e30af803", "main"],
+    ["another environment", "environment: production", "environment: staging"],
+    ["elevated permissions", "actions: read", "actions: write"],
+    ["missing CI gate", '--verify-source-ci "$GITHUB_SHA"', '--help'],
+    ["older successful run", " --latest-run", ""],
+    ["stale main", "--jq .object.sha", "--jq .ref"],
+    ["different secret", "secrets.FLY_DATABASE_MIGRATION_TOKEN", "secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN"],
+    ["SQL proof", "mjs inventory-only", "mjs prove"],
+    ["another step", "mjs inventory-only", "mjs inventory-only\n      - run: echo extra"],
+  ])("rejects %s in the protected database diagnostic", (_reason, before, after) => {
+    const root = createRepositoryFixture();
+    replaceFixtureText(root, inventoryWorkflow, before, after);
+    expect(() => validateProductionRepository(root)).toThrow(
+      "exact reviewed production diagnostic workflow",
+    );
+  });
+
+  it("refuses another workflow running the private database diagnostic", () => {
+    const root = createRepositoryFixture();
+    fs.appendFileSync(
+      path.join(root, ".github/workflows/main.yml"),
+      "\n      - run: node scripts/image-gen-credit-test-proof.mjs inventory-only\n",
+    );
+    expect(() => validateProductionRepository(root)).toThrow(
+      "only through the protected diagnostic workflow",
+    );
+  });
+
+  it("rejects a new unreviewed workflow holding only the database migration credential", () => {
+    const root = createRepositoryFixture();
+    fs.writeFileSync(
+      path.join(root, ".github/workflows/unreviewed-diagnostic.yml"),
+      "env:\n  DB_TOKEN: ${{ secrets.FLY_DATABASE_MIGRATION_TOKEN }}\n",
+    );
+    expect(() => validateProductionRepository(root)).toThrow(
+      "must use the reviewed verified-flyctl contract",
     );
   });
 
