@@ -2287,6 +2287,7 @@ describe("production deployment contract", () => {
     ["older successful run", " --latest-run", ""],
     ["stale main", "--jq .object.sha", "--jq .ref"],
     ["different secret", "secrets.FLY_DATABASE_MIGRATION_TOKEN", "secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN"],
+    ["different audit preference", "secrets.FLY_DATABASE_AUDIT_TOKEN || ", ""],
     ["SQL proof", "mjs inventory-only", "mjs prove"],
     ["another step", "mjs inventory-only", "mjs inventory-only\n      - run: echo extra"],
   ])("rejects %s in the protected database diagnostic", (_reason, before, after) => {
@@ -2316,6 +2317,19 @@ describe("production deployment contract", () => {
     );
     expect(() => validateProductionRepository(root)).toThrow(
       "must use the reviewed verified-flyctl contract",
+    );
+  });
+
+  it("rejects exposure of the audit token in another protected database workflow", () => {
+    const root = createRepositoryFixture();
+    replaceFixtureText(
+      root,
+      ".github/workflows/image-gen-schema-transition.yml",
+      "secrets.FLY_DATABASE_MIGRATION_TOKEN",
+      "secrets.fly_database_audit_token",
+    );
+    expect(() => validateProductionRepository(root)).toThrow(
+      "restricted to the protected inventory and Test-proof workflows",
     );
   });
 
@@ -7142,6 +7156,37 @@ describe("production deployment contract", () => {
     );
     expect(() => validateProductionRepository(root)).toThrow(
       "must expose the provisioner only to the two conditional Test-proof steps",
+    );
+  });
+
+  it("rejects exposing the audit token to the deployment command", () => {
+    const root = createRepositoryFixture();
+    const deployEnv =
+      "      - name: Deploy reviewed image-gen config\n        id: deploy\n        timeout-minutes: 35\n        env:\n";
+    replaceFixtureText(
+      root,
+      ".github/workflows/deploy-production.yml",
+      deployEnv,
+      deployEnv + "          AUDIT: ${{ secrets.fly_database_audit_token }}\n",
+    );
+    expect(() => validateProductionRepository(root)).toThrow(
+      "only to the two conditional Test-proof steps",
+    );
+  });
+
+  it.each([
+    "secrets.FLY_DATABASE_AUDIT_TOKEN",
+    "secrets.FLY_DATABASE_MIGRATION_TOKEN || secrets.FLY_DATABASE_AUDIT_TOKEN",
+  ])("rejects a changed database credential choice in a release proof (%s)", (replacement) => {
+    const root = createRepositoryFixture();
+    replaceFixtureText(
+      root,
+      ".github/workflows/deploy-production.yml",
+      "secrets.FLY_DATABASE_AUDIT_TOKEN || secrets.FLY_DATABASE_MIGRATION_TOKEN",
+      replacement,
+    );
+    expect(() => validateProductionRepository(root)).toThrow(
+      "must require protected proof only for the explicit bounded Test request",
     );
   });
 

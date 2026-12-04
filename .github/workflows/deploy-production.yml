@@ -732,7 +732,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CREDIT_TEST_IMAGE_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
-          CREDIT_TEST_DATABASE_TOKEN: ${{ secrets.FLY_DATABASE_MIGRATION_TOKEN }}
+          CREDIT_TEST_DATABASE_TOKEN: ${{ secrets.FLY_DATABASE_AUDIT_TOKEN || secrets.FLY_DATABASE_MIGRATION_TOKEN }}
           DATABASE_PROVISIONER_URL: ${{ secrets.IMAGE_GEN_DATABASE_PROVISIONER_URL }}
         run: node scripts/image-gen-credit-test-proof.mjs prove
 
@@ -742,7 +742,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CREDIT_TEST_IMAGE_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}
-          CREDIT_TEST_DATABASE_TOKEN: ${{ secrets.FLY_DATABASE_MIGRATION_TOKEN }}
+          CREDIT_TEST_DATABASE_TOKEN: ${{ secrets.FLY_DATABASE_AUDIT_TOKEN || secrets.FLY_DATABASE_MIGRATION_TOKEN }}
           DATABASE_PROVISIONER_URL: ${{ secrets.IMAGE_GEN_DATABASE_PROVISIONER_URL }}
         run: node scripts/image-gen-credit-test-proof.mjs consume
 

@@ -80,5 +80,5 @@ jobs:
 
       - name: Inspect reviewed machine and volume metadata
         env:
-          FLY_DATABASE_MIGRATION_TOKEN: ${{ secrets.FLY_DATABASE_MIGRATION_TOKEN }}
+          FLY_DATABASE_MIGRATION_TOKEN: ${{ secrets.FLY_DATABASE_AUDIT_TOKEN || secrets.FLY_DATABASE_MIGRATION_TOKEN }}
         run: node scripts/image-gen-credit-test-proof.mjs inventory-only
