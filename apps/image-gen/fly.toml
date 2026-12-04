@@ -38,8 +38,8 @@ kill_timeout = 300
   BILLING_SUPPORT_EMAIL = "privacy@leaderbot.live"
   FB_PAGE_CONNECT_CONFIG_ID = "2097873054148678"
   # User-approved private Page permission audit on the reviewed release.
-  LEADERBOT_PAGE_AUTH_REVIEW_UTC = "2026-12-03T19:42:20.366Z"
-  LEADERBOT_PAGE_AUTH_END_UTC = "2026-12-03T20:40:20.366Z"
+  LEADERBOT_PAGE_AUTH_REVIEW_UTC = "2026-12-04T02:56:13.509Z"
+  LEADERBOT_PAGE_AUTH_END_UTC = "2026-12-04T03:54:13.509Z"
   # Owner policy: image entitlement is controlled by free quota and credits.
   # The owner manages dollar budgets at the API provider; zero disables bot caps.
   MESSENGER_GLOBAL_DAILY_SPEND_CAP_USD = "0"

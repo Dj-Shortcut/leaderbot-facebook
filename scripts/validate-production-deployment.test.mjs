@@ -1284,7 +1284,7 @@ function storageProxyLegacyBootstrapFlyState(image, mutate = () => {}) {
 
 it("rejects a stale or premature consent window before the protected image update", () => {
   const image = "registry.fly.io/leaderbot-fb-image-gen@sha256:c5219ed243a5b3e412adee0929726334ad56d0aac345c6b61d360298d955a729";
-  const start = Date.parse("2026-12-03T19:42:20.366Z"), end = Date.parse("2026-12-03T20:40:20.366Z");
+  const start = Date.parse("2026-12-04T02:56:13.509Z"), end = Date.parse("2026-12-04T03:54:13.509Z");
   for (const now of [start, end - 1]) expect(() => verifyPageAuditRolloutWindow(image, { now })).not.toThrow();
   for (const now of [start - 1, end, Number.NaN]) expect(() => verifyPageAuditRolloutWindow(image, { now })).toThrow();
   expect(() => verifyPageAuditRolloutWindow("unreviewed", { now: start })).toThrow();
