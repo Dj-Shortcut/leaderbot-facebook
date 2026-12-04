@@ -46,6 +46,7 @@ describe("CI change classification", () => {
   });
 
   it.each([
+    ".github/workflows/database-inventory-diagnostic.yml",
     ".github/workflows/enable-image-gen-test-payments.yml",
     "scripts/image-gen-test-payment-operator.mjs",
     "scripts/image-gen-test-payment-operator.test.mjs",

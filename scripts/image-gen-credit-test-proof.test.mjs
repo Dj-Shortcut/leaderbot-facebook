@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -14,6 +15,7 @@ import {
   collectCreditTestProof,
   consumeCreditTestEvidence,
   creditTestProofPublicErrorCode,
+  inspectDatabaseInventory,
   inspectLockedObsoletePrincipal,
   obsoletePrincipalProofQueries,
   openCreditTestProvisionerSession,
@@ -638,6 +640,125 @@ describe("bounded credit Test activation", () => {
       ).toThrow("Test rollback requires MESSENGER_PAID_CREDITS_ENABLED=false");
     },
   );
+});
+
+describe("protected database inventory diagnostic", () => {
+  function diagnosticFixture() {
+    const f = collectorFixture();
+    return {
+      rootDir: f.rootDir,
+      execute: f.execute,
+      env: {
+        ...env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_REF_PROTECTED: "true",
+        GITHUB_JOB: "inventory",
+        GITHUB_WORKFLOW_REF: `${env.GITHUB_REPOSITORY}/.github/workflows/database-inventory-diagnostic.yml@refs/heads/main`,
+        GITHUB_WORKFLOW_SHA: SOURCE,
+        GITHUB_RUN_ATTEMPT: "1",
+        FLY_DATABASE_MIGRATION_TOKEN: "test-database",
+        PATH: "/fixture/bin",
+        HOME: "/fixture/home",
+      },
+    };
+  }
+
+  it("reads only the pinned database Machine and volume lists once, without returning their metadata", async () => {
+    const f = diagnosticFixture();
+    await expect(inspectDatabaseInventory(f)).resolves.toBeUndefined();
+    const publicEnv = { PATH: f.env.PATH, HOME: f.env.HOME };
+    const flyEnv = { ...publicEnv, FLY_API_TOKEN: f.env.FLY_DATABASE_MIGRATION_TOKEN };
+    expect(f.execute.mock.calls).toEqual([
+      ["git", ["-C", f.rootDir, "rev-parse", "HEAD"], publicEnv],
+      ["flyctl", ["machine", "list", "--app", "leaderbot-portal-mysql", "--json"], flyEnv],
+      ["flyctl", ["volumes", "list", "--app", "leaderbot-portal-mysql", "--json"], flyEnv],
+    ]);
+  });
+
+  it.each([
+    ["GITHUB_REPOSITORY", "other/leaderbot-facebook"],
+    ["GITHUB_REPOSITORY_ID", "456"],
+    ["GITHUB_ACTIONS", "false"],
+    ["GITHUB_REF", "refs/heads/another"],
+    ["GITHUB_REF_PROTECTED", "false"],
+    ["GITHUB_JOB", "deploy-image-gen"],
+    ["GITHUB_EVENT_NAME", "pull_request"],
+    ["GITHUB_WORKFLOW_REF", env.GITHUB_WORKFLOW_REF],
+    ["GITHUB_WORKFLOW_SHA", "b".repeat(40)],
+    ["GITHUB_RUN_ATTEMPT", "2"],
+  ])("rejects a different %s before starting a process", async (key, value) => {
+    const f = diagnosticFixture();
+    f.env[key] = value;
+    const err = await inspectDatabaseInventory(f).catch(error => error);
+    expect(creditTestProofPublicErrorCode(err)).toBe("protected_run:failed");
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+
+  it.each(["wrong checkout", "missing token", "unexpected DB"])("stops on %s before any Fly call", async reason => {
+    const f = diagnosticFixture();
+    if (reason === "wrong checkout") f.execute.mockReturnValue("c".repeat(40));
+    if (reason === "missing token") delete f.env.FLY_DATABASE_MIGRATION_TOKEN;
+    if (reason === "unexpected DB") {
+      const file = path.join(f.rootDir, "deploy/production/apps.json");
+      const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+      manifest.apps["image-gen"].databaseRecovery.app = "unreviewed-app";
+      fs.writeFileSync(file, JSON.stringify(manifest));
+    }
+    await expect(inspectDatabaseInventory(f)).rejects.toThrow("credit_test_proof_rejected");
+    expect(f.execute.mock.calls.filter(([cmd]) => cmd === "flyctl")).toHaveLength(0);
+  });
+
+  it.each([
+    ["machine", "timeout", "database_machine_cli:timeout"],
+    ["volumes", "timeout", "database_volume_cli:timeout"],
+    ["machine", "malformed", "database_machine_json:failed"],
+    ["volumes", "malformed", "database_volume_json:failed"],
+    ["volumes", "missing", "database_target:failed"],
+  ])("stops on %s %s without retrying", async (command, fault, expected) => {
+    const f = diagnosticFixture();
+    const execute = vi.fn((binary, args, childEnv) => {
+      if (binary !== "flyctl" || args[0] !== command) return f.execute(binary, args, childEnv);
+      if (fault === "timeout") throw Object.assign(new Error("private diagnostic detail"), {
+        code: "ETIMEDOUT", stderr: "Error: Unauthorized",
+      });
+      return fault === "malformed" ? "private invalid JSON" : "[]";
+    });
+    const error = await inspectDatabaseInventory({ ...f, execute }).catch(error => error);
+    expect(creditTestProofPublicErrorCode(error)).toBe(expected);
+    expect(error.cause).toBeUndefined();
+    expect(execute.mock.calls.filter(([name]) => name === "flyctl").map(([, args]) => args[0]))
+      .toEqual(command === "machine" ? ["machine"] : ["machine", "volumes"]);
+  });
+
+  it("prints only the fixed code at the CLI boundary and never writes an evidence or Actions output file", () => {
+    const f = diagnosticFixture();
+    const bin = path.join(f.rootDir, "bin");
+    fs.mkdirSync(bin);
+    const stub = (name, body) => fs.writeFileSync(path.join(bin, name), "#!/bin/sh\n" + body, { mode: 0o700 });
+    stub("git", `echo '${SOURCE}'`);
+    const args = ["list", "--app", "leaderbot-portal-mysql", "--json"];
+    const list = kind => f.execute("flyctl", [kind, ...args], { FLY_API_TOKEN: f.env.FLY_DATABASE_MIGRATION_TOKEN });
+    for (const kind of ["machine", "volumes"]) fs.writeFileSync(path.join(f.rootDir, kind), list(kind));
+    const localEnv = { ...f.env, PATH: bin, HOME: f.rootDir, GITHUB_OUTPUT: path.join(f.rootDir, "output"), RUNNER_TEMP: f.rootDir };
+    const invoke = () => spawnSync(process.execPath, [path.join(repo, "scripts/image-gen-credit-test-proof.mjs"), "inventory-only"], {
+      cwd: f.rootDir, env: localEnv, encoding: "utf8",
+    });
+    stub("flyctl", '/bin/cat "$1"');
+    const pass = invoke();
+    expect([pass.status, pass.stdout, pass.stderr]).toEqual([0, "database_inventory_verified\n", ""]);
+    for (const [command, stage] of [["machine", "database_machine_auth"], ["volumes", "database_volume_auth"]]) {
+      stub("flyctl", `if [ "$1" = "${command}" ]; then
+        echo "Error: Unauthorized" >&2
+        echo "sensitive metadata and token" >&2
+        exit 1
+      fi
+      /bin/cat "$1"`);
+      const rejected = invoke();
+      expect([rejected.status, rejected.stdout, rejected.stderr]).toEqual([1, "", `credit_test_proof_rejected:${stage}:failed\n`]);
+    }
+    expect(fs.existsSync(localEnv.GITHUB_OUTPUT)).toBe(false);
+    expect(fs.existsSync(path.join(f.rootDir, "leaderbot-credit-test-proof"))).toBe(false);
+  });
 });
 
 describe("protected metadata proof", () => {
