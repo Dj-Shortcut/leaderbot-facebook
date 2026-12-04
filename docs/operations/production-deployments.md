@@ -289,6 +289,14 @@ these environment secrets:
 - `FLY_DATABASE_MIGRATION_TOKEN`: limited to snapshot, temporary restore-volume,
   restore-probe, reviewer-approved orphan cleanup, and the isolated database
   tunnel for `leaderbot-portal-mysql`; it has no SSH or Machine-exec authority;
+- `FLY_DATABASE_AUDIT_TOKEN` (optional): temporary access dedicated to
+  `leaderbot-portal-mysql`. The inventory diagnostic reads Machine and volume
+  metadata. Both bounded Test-credit proofs also require a private proxy to
+  port 3306 on the reviewed Machine. A passing inventory check proves only
+  metadata access. The SQL inspection uses the existing provisioner credential.
+  These three steps select the audit token when present and otherwise use
+  `FLY_DATABASE_MIGRATION_TOKEN`. An access rejection ends that attempt.
+  Remove the temporary secret and revoke its token after the approved use.
 - `FLY_DATABASE_REPAIR_EXEC_TOKEN`: a short-lived Machine-exec token limited to
   `leaderbot-portal-mysql` and the two complete reviewed root-MySQL wrappers
   for prepare and revoke-super. It exists only for the reviewed schema
@@ -1363,8 +1371,8 @@ one-off access preparation is not activation evidence: the protected job must
 still prove its actual credential consumer and fresh account/session state.
 It uses the existing
 protected provisioner over one pinned connection through the exact selected
-Machine's Fly tunnel; the migration token supplies metadata/tunnel access, not
-database SSH. In addition to its unchanged base profile, the inspection requires
+Machine's Fly tunnel. The Fly credential selected for the proof supplies
+metadata and tunnel access. In addition to its unchanged base profile, the inspection requires
 exact column-level `SELECT (NAME, TYPE, PROCESSLIST_ID, PROCESSLIST_USER)` on
 `performance_schema.threads`, without grant option. This grants no SQL-text,
 client-host or customer-content inspection and no extra bot privileges. Ordinary

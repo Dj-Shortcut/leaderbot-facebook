@@ -610,7 +610,7 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
       ];
     }),
   );
-  const flyToken = /\b(?:FLY_API_TOKEN|FLY_DATABASE_MIGRATION_TOKEN)\b/;
+  const flyToken = /\b(?:FLY_API_TOKEN|FLY_DATABASE_MIGRATION_TOKEN|FLY_DATABASE_AUDIT_TOKEN)\b/i;
   const tokenWorkflowPaths = [...allWorkflowSources]
     .filter(([, workflow]) => flyToken.test(workflow))
     .map(([workflowPath]) => workflowPath)
@@ -629,13 +629,20 @@ function validateVerifiedFlyctlSupplyChain(rootDir) {
     );
   }
   for (const [workflowPath, workflow] of allWorkflowSources) {
+    if (
+      workflowPath !== DATABASE_INVENTORY_WORKFLOW_PATH &&
+      workflowPath !== PRODUCTION_WORKFLOW_PATH &&
+      /\bFLY_DATABASE_AUDIT_TOKEN\b/i.test(workflow)
+    ) {
+      fail("The optional database audit token is restricted to the protected inventory and Test-proof workflows");
+    }
     if (workflowPath === DATABASE_INVENTORY_WORKFLOW_PATH) {
       // Pin the entire operator surface, including step order, environment,
       // command and secret scope. Extra steps could access the runner after use.
       const digest = createHash("sha256")
         .update(workflow.replaceAll("\r\n", "\n"))
         .digest("hex");
-      if (digest !== "dcf05aad3d0a0b3429c110b90673ae5bf7dc216430500602c95779a60e1bbb57") {
+      if (digest !== "f3b08bfca4aca2d34779ec23e7e551739f69cf793de97129b4f278e33efdd477") {
         fail("Database inventory must use the exact reviewed production diagnostic workflow");
       }
     } else if (workflow.includes("scripts/image-gen-credit-test-proof.mjs inventory-only")) {
@@ -2488,7 +2495,7 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
         "CREDIT_TEST_IMAGE_TOKEN: ${{ secrets.FLY_IMAGE_GEN_DEPLOY_TOKEN }}",
       ) ||
       !step.includes(
-        "CREDIT_TEST_DATABASE_TOKEN: ${{ secrets.FLY_DATABASE_MIGRATION_TOKEN }}",
+        "CREDIT_TEST_DATABASE_TOKEN: ${{ secrets.FLY_DATABASE_AUDIT_TOKEN || secrets.FLY_DATABASE_MIGRATION_TOKEN }}",
       ) ||
       !step.includes(
         "DATABASE_PROVISIONER_URL: ${{ secrets.IMAGE_GEN_DATABASE_PROVISIONER_URL }}",
@@ -2500,6 +2507,13 @@ export function validateProductionWorkflow(rootDir = process.cwd()) {
         "image-gen must require protected proof only for the explicit bounded Test request",
       );
     }
+  }
+  if (
+    occurrenceCount(creditWorkflow.toUpperCase(), "FLY_DATABASE_AUDIT_TOKEN") !== 2
+  ) {
+    fail(
+      "image-gen must expose the optional database audit token only to the two conditional Test-proof steps",
+    );
   }
   if (
     occurrenceCount(creditWorkflow, "IMAGE_GEN_DATABASE_PROVISIONER_URL") !==
